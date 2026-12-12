@@ -2,6 +2,7 @@
 """Apply minimal sing-box-lx compatibility patches to SagerNet/sing-box-for-android."""
 
 import argparse
+import json
 import pathlib
 import re
 import sys
@@ -94,14 +95,21 @@ def patch_groups_viewmodel(text: str) -> str:
     return text
 
 
-def patch_version_properties(text: str, lx_version: str | None, rev: int) -> str:
+def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tuple[str, int]:
+    match = re.search(r"^VERSION_CODE=(\d+)", text, flags=re.MULTILINE)
+    if not match:
+        raise RuntimeError("Could not find VERSION_CODE in version.properties")
+    version_code = int(match.group(1)) + max(0, rev - 1)
     if rev > 1:
-        def bump_code(match: re.Match) -> str:
-            return f"VERSION_CODE={int(match.group(1)) + (rev - 1)}"
-
-        text, count = re.subn(r"^VERSION_CODE=(\d+)", bump_code, text, count=1, flags=re.MULTILINE)
+        text, count = re.subn(
+            r"^VERSION_CODE=\d+",
+            f"VERSION_CODE={version_code}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
         if count != 1:
-            raise RuntimeError("Could not find VERSION_CODE in version.properties")
+            raise RuntimeError("Could not update VERSION_CODE in version.properties")
 
     if lx_version:
         text, count = re.subn(
@@ -113,7 +121,17 @@ def patch_version_properties(text: str, lx_version: str | None, rev: int) -> str
         )
         if count != 1:
             raise RuntimeError("Could not find VERSION_NAME in version.properties")
-    return text
+    return text, version_code
+
+
+def patch_update_checker(text: str, update_repo: str) -> str:
+    old_url = "https://api.github.com/repos/SagerNet/sing-box/releases"
+    new_url = f"https://api.github.com/repos/{update_repo}/releases"
+    if new_url in text:
+        return text
+    if old_url not in text:
+        raise RuntimeError("Could not find RELEASES_URL in GitHubUpdateChecker.kt")
+    return text.replace(old_url, new_url, 1)
 
 
 def main() -> int:
@@ -124,6 +142,17 @@ def main() -> int:
     parser.add_argument("--lx-version", default=None, help="Release version for APK naming and VERSION_NAME")
     parser.add_argument("--rev", type=int, default=1, help="Release revision (>=1); bumps VERSION_CODE by rev-1")
     parser.add_argument(
+        "--update-repo",
+        default=None,
+        help="GitHub owner/repo for in-app update checks (replaces SagerNet/sing-box)",
+    )
+    parser.add_argument(
+        "--write-metadata",
+        type=pathlib.Path,
+        default=None,
+        help="Optional path to write SFA-version-metadata.json with the final version_code",
+    )
+    parser.add_argument(
         "--skip-groups-patch",
         action="store_true",
         help="Skip GroupsViewModel.kt patch (not needed when libbox.aar is built without with_lx_command)",
@@ -131,10 +160,25 @@ def main() -> int:
     args = parser.parse_args()
 
     root: pathlib.Path = args.sfa_dir
-    patch_file(
-        root / "version.properties",
-        lambda t: patch_version_properties(t, args.lx_version, args.rev),
-    )
+    version_props_path = root / "version.properties"
+    if not version_props_path.is_file():
+        raise FileNotFoundError(f"Expected file not found: {version_props_path}")
+    orig_props = version_props_path.read_text(encoding="utf-8")
+    updated_props, final_version_code = patch_version_properties(orig_props, args.lx_version, args.rev)
+    if updated_props != orig_props:
+        version_props_path.write_text(updated_props, encoding="utf-8")
+        print(f"[patched] {version_props_path} (VERSION_CODE={final_version_code})")
+    else:
+        print(f"[unchanged] {version_props_path} (VERSION_CODE={final_version_code})")
+
+    if args.write_metadata:
+        args.write_metadata.parent.mkdir(parents=True, exist_ok=True)
+        args.write_metadata.write_text(
+            json.dumps({"version_code": final_version_code}) + "\n",
+            encoding="utf-8",
+        )
+        print(f"[wrote] {args.write_metadata} (version_code={final_version_code})")
+
     patch_file(
         root / "app/build.gradle.kts",
         lambda t: patch_build_gradle(t, args.app_id, args.lx_version),
@@ -143,6 +187,11 @@ def main() -> int:
         root / "app/src/main/res/values/strings.xml",
         lambda t: patch_strings_xml(t, args.app_name),
     )
+    if args.update_repo:
+        patch_file(
+            root / "app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt",
+            lambda t: patch_update_checker(t, args.update_repo),
+        )
     patch_file(
         root / "app/src/main/java/io/nekohasekai/sfa/utils/CommandClient.kt",
         patch_command_client,

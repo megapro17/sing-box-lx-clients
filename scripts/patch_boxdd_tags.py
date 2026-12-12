@@ -12,6 +12,11 @@ EXTRA_TAGS = ["with_xhttp", "with_awg", "with_trusttunnel"]
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("box_dir", type=pathlib.Path, help="Path to sing-box-lx checkout")
+    parser.add_argument(
+        "--update-repo",
+        default=None,
+        help="GitHub owner/repo for desktop auto-updater (replaces SagerNet/sing-box)",
+    )
     args = parser.parse_args()
 
     target = args.box_dir / "cmd/internal/build_boxdd/main.go"
@@ -58,6 +63,21 @@ def main() -> int:
         print(f"[patched] {tun_inbound} (ignore auto_redirect on non-Linux)")
     else:
         raise RuntimeError(f"Could not find AutoRedirect block in {tun_inbound}")
+
+    if args.update_repo:
+        updates_ts = args.box_dir / "clients/desktop/src/main/updates.ts"
+        if not updates_ts.is_file():
+            raise FileNotFoundError(f"Expected file not found: {updates_ts}")
+        updates_text = updates_ts.read_text(encoding="utf-8")
+        old_url = "https://api.github.com/repos/SagerNet/sing-box/releases"
+        new_url = f"https://api.github.com/repos/{args.update_repo}/releases"
+        if new_url in updates_text:
+            print(f"[unchanged] {updates_ts}")
+        elif old_url in updates_text:
+            updates_ts.write_text(updates_text.replace(old_url, new_url, 1), encoding="utf-8")
+            print(f"[patched] {updates_ts} (RELEASES_URL -> {args.update_repo})")
+        else:
+            raise RuntimeError(f"Could not find RELEASES_URL in {updates_ts}")
     return 0
 
 

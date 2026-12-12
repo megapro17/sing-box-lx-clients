@@ -238,6 +238,8 @@ jobs:
             --app-name sing-box-lx \
             --lx-version "${{ needs.resolve.outputs.release_version }}" \
             --rev "${{ needs.resolve.outputs.release_rev }}" \
+            --update-repo "${{ github.repository }}" \
+            --write-metadata dist/SFA-version-metadata.json \
             --skip-groups-patch
 
       - name: Setup JDK 21
@@ -344,7 +346,7 @@ jobs:
           fi
 
       - name: Patch build_boxdd build tags for lx protocols
-        run: python3 builder/scripts/patch_boxdd_tags.py sing-box
+        run: python3 builder/scripts/patch_boxdd_tags.py sing-box --update-repo "${{ github.repository }}"
 
       - name: Read Rust toolchain channel
         id: rust_ver
@@ -472,7 +474,7 @@ jobs:
 
       - name: Patch build_boxdd build tags for lx protocols
         shell: pwsh
-        run: python builder/scripts/patch_boxdd_tags.py sing-box
+        run: python builder/scripts/patch_boxdd_tags.py sing-box --update-repo "${{ github.repository }}"
 
       - name: Read Rust toolchain channel
         id: rust_ver
