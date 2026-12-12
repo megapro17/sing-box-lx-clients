@@ -24,12 +24,12 @@ on:
         default: true
         type: boolean
       build_linux:
-        description: "Build Linux SFL packages (deb + rpm + pacman x64)"
+        description: "Build Linux SFL packages (deb + rpm + pacman: x64, arm64, armv7l)"
         required: false
         default: true
         type: boolean
       build_windows:
-        description: "Build Windows SFW installer EXE (x64)"
+        description: "Build Windows SFW installers (x64, x86, arm64)"
         required: false
         default: true
         type: boolean
@@ -175,6 +175,7 @@ jobs:
           ALIAS_PASS: ${{ secrets.ANDROID_ALIAS_PASS }}
         run: |
           set -euo pipefail
+          rm -f sfa/app/release.keystore
           if [ -n "$KEYSTORE_B64" ]; then
             echo "$KEYSTORE_B64" | base64 -d > sfa/app/release.keystore
             PASS="$KEYSTORE_PASS"
@@ -227,10 +228,17 @@ jobs:
           path: dist/
 
   build_linux:
-    name: Build Linux (SFL deb/rpm/pacman x64)
+    name: Build Linux (SFL ${{ matrix.desktop_arch }})
     needs: resolve
     if: ${{ inputs.build_linux && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop_arch: x64, rust_target: x86_64-unknown-linux-gnu, go_arm: "" }
+          - { desktop_arch: arm64, rust_target: aarch64-unknown-linux-gnu, go_arm: "" }
+          - { desktop_arch: armv7l, rust_target: armv7-unknown-linux-gnueabihf, go_arm: "7" }
     steps:
       - name: Checkout builder scripts
         env:
@@ -272,7 +280,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.rust_ver.outputs.channel }}
-          targets: x86_64-unknown-linux-gnu
+          targets: ${{ matrix.rust_target }}
 
       - name: Setup Zig
         uses: mlugg/setup-zig@v2
@@ -286,8 +294,8 @@ jobs:
             ~/.cargo/git
             ~/.cargo/registry
             sing-box/clients/desktop/bin/wayland-menu-toolchain
-          key: wayland-menu-x64-${{ hashFiles('sing-box/clients/desktop/native/wayland-menu/Cargo.lock') }}
-          restore-keys: wayland-menu-x64-
+          key: wayland-menu-${{ matrix.rust_target }}-${{ hashFiles('sing-box/clients/desktop/native/wayland-menu/Cargo.lock') }}
+          restore-keys: wayland-menu-${{ matrix.rust_target }}-
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -317,11 +325,12 @@ jobs:
       - name: Install desktop dependencies
         run: pnpm -C sing-box/clients/desktop install
 
-      - name: Build SFL Linux packages (deb, rpm, pacman x64)
+      - name: Build SFL Linux packages (deb, rpm, pacman ${{ matrix.desktop_arch }})
         env:
           CGO_ENABLED: "0"
+          GOARM: ${{ matrix.go_arm }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm -C sing-box/clients/desktop package:linux -- deb rpm pacman x64
+        run: pnpm -C sing-box/clients/desktop package:linux -- deb rpm pacman ${{ matrix.desktop_arch }}
 
       - name: Stage Linux package artifacts
         run: |
@@ -335,14 +344,21 @@ jobs:
       - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
-          name: linux-packages
+          name: linux-packages-${{ matrix.desktop_arch }}
           path: dist/
 
   build_windows:
-    name: Build Windows (SFW EXE x64)
+    name: Build Windows (SFW ${{ matrix.desktop_arch }})
     needs: resolve
     if: ${{ inputs.build_windows && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { desktop_arch: x64, rust_target: x86_64-pc-windows-msvc }
+          - { desktop_arch: x86, rust_target: i686-pc-windows-msvc }
+          - { desktop_arch: arm64, rust_target: aarch64-pc-windows-msvc }
     steps:
       - name: Checkout builder scripts
         shell: bash
@@ -392,7 +408,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ steps.rust_ver.outputs.channel }}
-          targets: x86_64-pc-windows-msvc
+          targets: ${{ matrix.rust_target }}
 
       - name: Cache Windows sharing Rust build
         uses: actions/cache@v4
@@ -401,8 +417,8 @@ jobs:
             ~/.cargo/git
             ~/.cargo/registry
             sing-box/clients/desktop/bin/windows-share-toolchain/cargo-target
-          key: windows-share-x64-${{ hashFiles('sing-box/clients/desktop/native/windows-share/Cargo.lock') }}
-          restore-keys: windows-share-x64-
+          key: windows-share-${{ matrix.rust_target }}-${{ hashFiles('sing-box/clients/desktop/native/windows-share/Cargo.lock') }}
+          restore-keys: windows-share-${{ matrix.rust_target }}-
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -455,11 +471,11 @@ jobs:
         shell: pwsh
         run: pnpm -C sing-box/clients/desktop install
 
-      - name: Build SFW installer (x64)
+      - name: Build SFW installer (${{ matrix.desktop_arch }})
         shell: pwsh
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm -C sing-box/clients/desktop package:win -- x64
+        run: pnpm -C sing-box/clients/desktop package:win -- ${{ matrix.desktop_arch }}
 
       - name: Stage EXE artifact
         shell: pwsh
@@ -471,7 +487,7 @@ jobs:
       - name: Upload Windows EXE
         uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
+          name: windows-exe-${{ matrix.desktop_arch }}
           path: dist/
 
   release:
@@ -517,6 +533,6 @@ jobs:
 
             ### Included
             - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, full group list via `getGroup(tag)`).
-            - **Linux (SFL):** `SFL-*-amd64.deb`, `SFL-*-x86_64.rpm`, `SFL-*-x64.pkg.tar.zst` (with `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`).
-            - **Windows (SFW):** `SFW-*-x64.exe` (same `sing-box-lx` daemon).
+            - **Linux (SFL):** `.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`, `armv7l`) — `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`.
+            - **Windows (SFW):** `.exe` installers (`x64`, `x86`, `arm64`) — same `sing-box-lx` daemon.
           files: release-assets/*
