@@ -127,10 +127,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref_name }}
-          path: builder
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch "${{ github.ref_name }}" --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
       - name: Clone SagerNet/sing-box-for-android
         run: |
@@ -232,10 +233,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref_name }}
-          path: builder
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch "${{ github.ref_name }}" --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
       - name: Clone Leadaxe/sing-box-lx and desktop submodules
         run: |
@@ -344,10 +346,11 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref_name }}
-          path: builder
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch "${{ github.ref_name }}" --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
       - name: Clone Leadaxe/sing-box-lx and desktop submodules
         shell: pwsh
