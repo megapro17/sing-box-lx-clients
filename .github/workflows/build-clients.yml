@@ -239,13 +239,12 @@ jobs:
           git clone --branch "${{ github.ref_name }}" --depth 1 \
             "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
-      - name: Clone Leadaxe/sing-box-lx and desktop submodules
+      - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
           set -euo pipefail
           git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
             https://github.com/Leadaxe/sing-box-lx.git sing-box
-          git -C sing-box submodule update --init --depth 1 clients/desktop
-          git -C sing-box/clients/desktop submodule update --init --recursive --depth 1
+          git -C sing-box submodule update --init --recursive --depth 1
 
       - name: Patch build_boxdd build tags for lx protocols
         run: python3 builder/scripts/patch_boxdd_tags.py sing-box
@@ -353,14 +352,12 @@ jobs:
           git clone --branch "${{ github.ref_name }}" --depth 1 \
             "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
-      - name: Clone Leadaxe/sing-box-lx and desktop submodules
+      - name: Clone Leadaxe/sing-box-lx and submodules
         shell: pwsh
         run: |
           git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 https://github.com/Leadaxe/sing-box-lx.git sing-box
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C sing-box submodule update --init --depth 1 clients/desktop
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C sing-box/clients/desktop submodule update --init --recursive --depth 1
+          git -C sing-box submodule update --init --recursive --depth 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Patch build_boxdd build tags for lx protocols
