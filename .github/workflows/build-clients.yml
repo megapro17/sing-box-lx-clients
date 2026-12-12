@@ -38,6 +38,16 @@ on:
         required: false
         default: true
         type: boolean
+      release_suffix:
+        description: "Optional release tag suffix (empty = auto-bump -r2/-r3 if release already exists)"
+        required: false
+        default: ""
+        type: string
+      overwrite_release:
+        description: "Overwrite existing release tag instead of auto-bumping -r2/-r3"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -49,6 +59,9 @@ jobs:
     outputs:
       lx_tag: ${{ steps.meta.outputs.lx_tag }}
       lx_version: ${{ steps.meta.outputs.lx_version }}
+      release_tag: ${{ steps.meta.outputs.release_tag }}
+      release_version: ${{ steps.meta.outputs.release_version }}
+      release_rev: ${{ steps.meta.outputs.release_rev }}
       is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
       sfa_branch: ${{ steps.meta.outputs.sfa_branch }}
       go_version: ${{ steps.meta.outputs.go_version }}
@@ -61,6 +74,8 @@ jobs:
           INPUT_LX_TAG: ${{ inputs.lx_tag }}
           INPUT_INCLUDE_PRE: ${{ inputs.include_prerelease }}
           INPUT_SFA_BRANCH: ${{ inputs.sfa_branch }}
+          INPUT_RELEASE_SUFFIX: ${{ inputs.release_suffix }}
+          INPUT_OVERWRITE: ${{ inputs.overwrite_release }}
         run: |
           set -euo pipefail
           AUTH_HEADER="Authorization: Bearer $GH_TOKEN"
@@ -86,6 +101,26 @@ jobs:
             exit 1
           fi
 
+          RELEASE_REV=1
+          RELEASE_TAG="$LX_TAG"
+          if [ -n "$INPUT_RELEASE_SUFFIX" ]; then
+            RELEASE_TAG="${LX_TAG}${INPUT_RELEASE_SUFFIX}"
+            NUM=$(echo "$INPUT_RELEASE_SUFFIX" | grep -oE '[0-9]+$' || true)
+            RELEASE_REV="${NUM:-2}"
+          elif [ "$INPUT_OVERWRITE" != "true" ]; then
+            EXISTING_TAGS=$(curl -fsSL -H "$AUTH_HEADER" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+              | jq -r '.[].tag_name')
+            if echo "$EXISTING_TAGS" | grep -Fxq "$RELEASE_TAG"; then
+              RELEASE_REV=2
+              while echo "$EXISTING_TAGS" | grep -Fxq "${LX_TAG}-r${RELEASE_REV}"; do
+                RELEASE_REV=$((RELEASE_REV + 1))
+              done
+              RELEASE_TAG="${LX_TAG}-r${RELEASE_REV}"
+            fi
+          fi
+          RELEASE_VERSION="${RELEASE_TAG#v}"
+
           if [ -n "$INPUT_SFA_BRANCH" ]; then
             SFA_BRANCH="$INPUT_SFA_BRANCH"
           elif [[ "$LX_VERSION" == 1.15.* ]]; then
@@ -106,6 +141,9 @@ jobs:
           {
             echo "lx_tag=$LX_TAG"
             echo "lx_version=$LX_VERSION"
+            echo "release_tag=$RELEASE_TAG"
+            echo "release_version=$RELEASE_VERSION"
+            echo "release_rev=$RELEASE_REV"
             echo "is_prerelease=$IS_PRE"
             echo "sfa_branch=$SFA_BRANCH"
             echo "go_version=$GO_VERSION"
@@ -114,7 +152,8 @@ jobs:
 
           {
             echo "### Resolved Build Matrix"
-            echo "- **sing-box-lx tag:** \`$LX_TAG\` (prerelease=\`$IS_PRE\`)"
+            echo "- **Upstream sing-box-lx tag:** \`$LX_TAG\` (prerelease=\`$IS_PRE\`)"
+            echo "- **Release tag:** \`$RELEASE_TAG\` (rev=\`$RELEASE_REV\`)"
             echo "- **SFA branch:** \`$SFA_BRANCH\`"
             echo "- **Go version:** \`$GO_VERSION\`"
             echo "- **Desktop client available:** \`$HAS_DESKTOP\`"
@@ -133,27 +172,73 @@ jobs:
           git clone --branch "${{ github.ref_name }}" --depth 1 \
             "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
+      - name: Clone Leadaxe/sing-box-lx and submodules
+        run: |
+          set -euo pipefail
+          git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
+            https://github.com/Leadaxe/sing-box-lx.git sing-box
+          git -C sing-box submodule update --init --recursive --depth 1
+          if [ "${{ needs.resolve.outputs.release_tag }}" != "${{ needs.resolve.outputs.lx_tag }}" ]; then
+            git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}" || true
+            git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
+          fi
+
+      - name: Patch build_libbox for official SFA
+        run: python3 builder/scripts/patch_libbox.py sing-box
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ needs.resolve.outputs.go_version }}
+          cache: false
+
+      - name: Cache Go modules
+        uses: actions/cache@v4
+        with:
+          path: ~/go/pkg/mod
+          key: go-mod-android-${{ hashFiles('sing-box/go.sum') }}
+          restore-keys: go-mod-android-
+
+      - name: Setup Android NDK
+        id: setup_ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+
+      - name: Install OpenJDK 17 for gomobile
+        run: |
+          set -euo pipefail
+          sudo apt-get update || true
+          sudo apt-get install -y openjdk-17-jdk-headless
+
+      - name: Build libbox.aar from source
+        working-directory: sing-box
+        env:
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+          ANDROID_NDK_HOME: ${{ steps.setup_ndk.outputs.ndk-path }}
+        run: |
+          set -euo pipefail
+          make lib_install
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          make lib_android
+          ls -lh libbox.aar
+
       - name: Clone SagerNet/sing-box-for-android
         run: |
           set -euo pipefail
           git clone --branch "${{ needs.resolve.outputs.sfa_branch }}" --depth 1 \
             https://github.com/SagerNet/sing-box-for-android.git sfa
-
-      - name: Download libbox.aar from Leadaxe/sing-box-lx
-        run: |
-          set -euo pipefail
           mkdir -p sfa/app/libs
-          AAR_URL="https://github.com/Leadaxe/sing-box-lx/releases/download/${{ needs.resolve.outputs.lx_tag }}/libbox-${{ needs.resolve.outputs.lx_version }}.aar"
-          echo "Downloading $AAR_URL"
-          curl -fL -o sfa/app/libs/libbox.aar "$AAR_URL"
-          ls -lh sfa/app/libs/libbox.aar
+          cp sing-box/libbox.aar sfa/app/libs/libbox.aar
 
       - name: Apply sing-box-lx patches to SFA
         run: |
           python3 builder/scripts/patch_sfa.py sfa \
             --app-id io.nekohasekai.sfa.lx \
             --app-name sing-box-lx \
-            --lx-version "${{ needs.resolve.outputs.lx_version }}"
+            --lx-version "${{ needs.resolve.outputs.release_version }}" \
+            --rev "${{ needs.resolve.outputs.release_rev }}" \
+            --skip-groups-patch
 
       - name: Setup JDK 21
         uses: actions/setup-java@v5
@@ -253,6 +338,10 @@ jobs:
           git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
             https://github.com/Leadaxe/sing-box-lx.git sing-box
           git -C sing-box submodule update --init --recursive --depth 1
+          if [ "${{ needs.resolve.outputs.release_tag }}" != "${{ needs.resolve.outputs.lx_tag }}" ]; then
+            git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}" || true
+            git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
+          fi
 
       - name: Patch build_boxdd build tags for lx protocols
         run: python3 builder/scripts/patch_boxdd_tags.py sing-box
@@ -375,6 +464,11 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           git -C sing-box submodule update --init --recursive --depth 1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ("${{ needs.resolve.outputs.release_tag }}" -ne "${{ needs.resolve.outputs.lx_tag }}") {
+            git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}"
+            git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
 
       - name: Patch build_boxdd build tags for lx protocols
         shell: pwsh
@@ -525,14 +619,14 @@ jobs:
       - name: Publish Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.resolve.outputs.lx_tag }}
-          name: sing-box-lx clients ${{ needs.resolve.outputs.lx_tag }}
+          tag_name: ${{ needs.resolve.outputs.release_tag }}
+          name: sing-box-lx clients ${{ needs.resolve.outputs.release_tag }}
           prerelease: ${{ needs.resolve.outputs.is_prerelease == 'true' }}
           body: |
-            Official SagerNet GUI clients built on top of [`Leadaxe/sing-box-lx`](https://github.com/Leadaxe/sing-box-lx/releases/tag/${{ needs.resolve.outputs.lx_tag }}) (`${{ needs.resolve.outputs.lx_tag }}`).
+            Official SagerNet GUI clients built from source on top of [`Leadaxe/sing-box-lx`](https://github.com/Leadaxe/sing-box-lx/releases/tag/${{ needs.resolve.outputs.lx_tag }}) (`${{ needs.resolve.outputs.lx_tag }}`).
 
             ### Included
-            - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, full group list via `getGroup(tag)`).
+            - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, `libbox.aar` compiled from source without `with_lx_command` so group lists stay full and config-ordered natively).
             - **Linux (SFL):** `.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`, `armv7l`) — `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`.
-            - **Windows (SFW):** `.exe` installers (`x64`, `x86`, `arm64`) — same `sing-box-lx` daemon.
+            - **Windows (SFW):** `.exe` installers (`x64`, `x86`, `arm64`) — same `sing-box-lx` daemon, plus `tun.auto_redirect: true` is silently ignored on non-Linux so a single config works across Android, Linux, and Windows.
           files: release-assets/*

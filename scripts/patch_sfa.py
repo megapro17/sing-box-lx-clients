@@ -94,15 +94,47 @@ def patch_groups_viewmodel(text: str) -> str:
     return text
 
 
+def patch_version_properties(text: str, lx_version: str | None, rev: int) -> str:
+    if rev > 1:
+        def bump_code(match: re.Match) -> str:
+            return f"VERSION_CODE={int(match.group(1)) + (rev - 1)}"
+
+        text, count = re.subn(r"^VERSION_CODE=(\d+)", bump_code, text, count=1, flags=re.MULTILINE)
+        if count != 1:
+            raise RuntimeError("Could not find VERSION_CODE in version.properties")
+
+    if lx_version:
+        text, count = re.subn(
+            r"^VERSION_NAME=.*$",
+            f"VERSION_NAME={lx_version}",
+            text,
+            count=1,
+            flags=re.MULTILINE,
+        )
+        if count != 1:
+            raise RuntimeError("Could not find VERSION_NAME in version.properties")
+    return text
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sfa_dir", type=pathlib.Path, help="Path to sing-box-for-android checkout")
     parser.add_argument("--app-id", default="io.nekohasekai.sfa.lx", help="Android applicationId")
     parser.add_argument("--app-name", default="sing-box-lx", help="Android launcher app_name")
-    parser.add_argument("--lx-version", default=None, help="sing-box-lx version for APK archive naming")
+    parser.add_argument("--lx-version", default=None, help="Release version for APK naming and VERSION_NAME")
+    parser.add_argument("--rev", type=int, default=1, help="Release revision (>=1); bumps VERSION_CODE by rev-1")
+    parser.add_argument(
+        "--skip-groups-patch",
+        action="store_true",
+        help="Skip GroupsViewModel.kt patch (not needed when libbox.aar is built without with_lx_command)",
+    )
     args = parser.parse_args()
 
     root: pathlib.Path = args.sfa_dir
+    patch_file(
+        root / "version.properties",
+        lambda t: patch_version_properties(t, args.lx_version, args.rev),
+    )
     patch_file(
         root / "app/build.gradle.kts",
         lambda t: patch_build_gradle(t, args.app_id, args.lx_version),
@@ -115,10 +147,11 @@ def main() -> int:
         root / "app/src/main/java/io/nekohasekai/sfa/utils/CommandClient.kt",
         patch_command_client,
     )
-    patch_file(
-        root / "app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt",
-        patch_groups_viewmodel,
-    )
+    if not args.skip_groups_patch:
+        patch_file(
+            root / "app/src/main/java/io/nekohasekai/sfa/compose/screen/dashboard/groups/GroupsViewModel.kt",
+            patch_groups_viewmodel,
+        )
     return 0
 
 
