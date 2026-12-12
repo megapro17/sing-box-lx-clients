@@ -127,8 +127,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
+          ref: ${{ github.ref_name }}
           path: builder
 
       - name: Clone SagerNet/sing-box-for-android
@@ -231,8 +232,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
+          ref: ${{ github.ref_name }}
           path: builder
 
       - name: Clone Leadaxe/sing-box-lx and desktop submodules
@@ -342,8 +344,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - name: Checkout builder scripts
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
+          ref: ${{ github.ref_name }}
           path: builder
 
       - name: Clone Leadaxe/sing-box-lx and desktop submodules
