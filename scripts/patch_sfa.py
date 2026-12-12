@@ -60,11 +60,10 @@ def patch_strings_xml(text: str, app_name: str) -> str:
 def patch_command_client(text: str) -> str:
     if "fun writeDNSQuery(" in text:
         return text
-    pattern = r"(override fun setDefaultLogLevel\(level: Int\)\s*\{[^}]*\})"
+    pattern = r"(private inner class ClientHandler\([^)]*\)\s*:\s*CommandClientHandler\s*\{)"
     replacement = (
-        r"\1\n\n"
-        r"        override fun writeDNSQuery(query: io.nekohasekai.libbox.DnsQuery?) {\n"
-        r"        }"
+        r"\1\n"
+        r"        override fun writeDNSQuery(query: io.nekohasekai.libbox.DnsQuery?) {}\n"
     )
     text, count = re.subn(pattern, replacement, text, count=1)
     if count != 1:
