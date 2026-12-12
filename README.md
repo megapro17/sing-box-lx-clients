@@ -2,11 +2,11 @@
 
 GitHub Actions workflow для ручной сборки официальных GUI-клиентов SagerNet поверх ядра [`Leadaxe/sing-box-lx`](https://github.com/Leadaxe/sing-box-lx):
 
-- **Android (SFA):** `SFA-<ver>-universal.apk` и `SFA-<ver>-arm64-v8a.apk`
+- **Android (SFA):** `SFA-<ver>-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`
   - `applicationId`: `io.nekohasekai.sfa.lx` (ставится рядом с официальным SFA)
   - `app_name`: `sing-box-lx`
   - Заглушка `writeDNSQuery` + фикс `GroupsViewModel` через `getGroup(tag)` (сохраняется исходный порядок серверов и показываются все узлы без лимита 10)
-- **Linux (SFL):** `SFL-<ver>-x86_64.rpm`
+- **Linux (SFL):** `SFL-<ver>-amd64.deb`, `SFL-<ver>-x86_64.rpm`, `SFL-<ver>-x64.pkg.tar.zst`
 - **Windows (SFW):** `SFW-<ver>-x64.exe`
 
 ## Запуск

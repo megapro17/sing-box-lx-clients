@@ -19,7 +19,7 @@ on:
         default: ""
         type: string
       build_android:
-        description: "Build Android SFA APK (universal + arm64-v8a)"
+        description: "Build Android SFA APKs (universal + all ABIs)"
         required: false
         default: true
         type: boolean
@@ -215,8 +215,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          cp sfa/app/build/outputs/apk/other/release/SFA-*-universal.apk dist/
-          cp sfa/app/build/outputs/apk/other/release/SFA-*-arm64-v8a.apk dist/
+          cp sfa/app/build/outputs/apk/other/release/SFA-*.apk dist/
           ls -lh dist/
 
       - name: Upload Android APKs
@@ -513,7 +512,7 @@ jobs:
             Official SagerNet GUI clients built on top of [`Leadaxe/sing-box-lx`](https://github.com/Leadaxe/sing-box-lx/releases/tag/${{ needs.resolve.outputs.lx_tag }}) (`${{ needs.resolve.outputs.lx_tag }}`).
 
             ### Included
-            - **Android (SFA):** `SFA-*-universal.apk` & `SFA-*-arm64-v8a.apk` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, full group list via `getGroup(tag)`).
+            - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, full group list via `getGroup(tag)`).
             - **Linux (SFL):** `SFL-*-amd64.deb`, `SFL-*-x86_64.rpm`, `SFL-*-x64.pkg.tar.zst` (with `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`).
             - **Windows (SFW):** `SFW-*-x64.exe` (same `sing-box-lx` daemon).
           files: release-assets/*
