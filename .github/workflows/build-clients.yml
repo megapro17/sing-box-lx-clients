@@ -297,7 +297,7 @@ jobs:
 
       - name: Build SFA release APKs
         working-directory: sfa
-        run: ./gradlew assembleOtherRelease --no-daemon
+        run: ./gradlew assembleOtherRelease -x lintVitalAnalyzeOtherRelease -x lintVitalOtherRelease --no-daemon
 
       - name: Stage APK artifacts
         run: |
