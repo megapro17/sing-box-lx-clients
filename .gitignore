@@ -1,0 +1,9 @@
+*.apk
+*.rpm
+*.exe
+*.keystore
+*.p12
+*.pfx
+dist/
+release-assets/
+__pycache__/
