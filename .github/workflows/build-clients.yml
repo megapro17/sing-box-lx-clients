@@ -24,7 +24,7 @@ on:
         default: true
         type: boolean
       build_linux:
-        description: "Build Linux SFL RPM (x86_64)"
+        description: "Build Linux SFL packages (deb + rpm + pacman x64)"
         required: false
         default: true
         type: boolean
@@ -226,7 +226,7 @@ jobs:
           path: dist/
 
   build_linux:
-    name: Build Linux (SFL RPM x86_64)
+    name: Build Linux (SFL deb/rpm/pacman x64)
     needs: resolve
     if: ${{ inputs.build_linux && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: ubuntu-latest
@@ -315,23 +315,25 @@ jobs:
       - name: Install desktop dependencies
         run: pnpm -C sing-box/clients/desktop install
 
-      - name: Build SFL RPM (x86_64)
+      - name: Build SFL Linux packages (deb, rpm, pacman x64)
         env:
           CGO_ENABLED: "0"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm -C sing-box/clients/desktop package:linux -- rpm x64
+        run: pnpm -C sing-box/clients/desktop package:linux -- deb rpm pacman x64
 
-      - name: Stage RPM artifact
+      - name: Stage Linux package artifacts
         run: |
           set -euo pipefail
           mkdir -p dist
+          cp sing-box/clients/desktop/release/SFL-*.deb dist/
           cp sing-box/clients/desktop/release/SFL-*.rpm dist/
+          cp sing-box/clients/desktop/release/SFL-*.pkg.tar.zst dist/
           ls -lh dist/
 
-      - name: Upload Linux RPM
+      - name: Upload Linux packages
         uses: actions/upload-artifact@v4
         with:
-          name: linux-rpm
+          name: linux-packages
           path: dist/
 
   build_windows:
@@ -512,6 +514,6 @@ jobs:
 
             ### Included
             - **Android (SFA):** `SFA-*-universal.apk` & `SFA-*-arm64-v8a.apk` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, full group list via `getGroup(tag)`).
-            - **Linux (SFL):** `SFL-*-x86_64.rpm` (with `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`).
+            - **Linux (SFL):** `SFL-*-amd64.deb`, `SFL-*-x86_64.rpm`, `SFL-*-x64.pkg.tar.zst` (with `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`).
             - **Windows (SFW):** `SFW-*-x64.exe` (same `sing-box-lx` daemon).
           files: release-assets/*
