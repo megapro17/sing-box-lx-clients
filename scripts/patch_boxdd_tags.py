@@ -25,13 +25,39 @@ def main() -> int:
 
     if "with_xhttp" in text:
         print(f"[unchanged] {target}")
-        return 0
+    else:
+        tags_literal = ", ".join(f'"{t}"' for t in EXTRA_TAGS)
+        replacement = f"{marker}\n\ttags = append(tags, {tags_literal})"
+        text = text.replace(marker, replacement, 1)
+        target.write_text(text, encoding="utf-8")
+        print(f"[patched] {target} (+{', '.join(EXTRA_TAGS)})")
 
-    tags_literal = ", ".join(f'"{t}"' for t in EXTRA_TAGS)
-    replacement = f"{marker}\n\ttags = append(tags, {tags_literal})"
-    text = text.replace(marker, replacement, 1)
-    target.write_text(text, encoding="utf-8")
-    print(f"[patched] {target} (+{', '.join(EXTRA_TAGS)})")
+    # Ignore tun.auto_redirect on non-Linux platforms (so one config works on Linux/Android/Windows)
+    tun_inbound = args.box_dir / "protocol/tun/inbound.go"
+    if not tun_inbound.is_file():
+        raise FileNotFoundError(f"Expected file not found: {tun_inbound}")
+    tun_text = tun_inbound.read_text(encoding="utf-8")
+    old_block = (
+        '\tif options.AutoRedirect {\n'
+        '\t\tif !options.AutoRoute {\n'
+        '\t\t\treturn nil, E.New("`auto_route` is required by `auto_redirect`")\n'
+        '\t\t}\n'
+        '\t\tif !C.IsLinux {'
+    )
+    new_block = (
+        '\tif options.AutoRedirect && C.IsLinux {\n'
+        '\t\tif !options.AutoRoute {\n'
+        '\t\t\treturn nil, E.New("`auto_route` is required by `auto_redirect`")\n'
+        '\t\t}\n'
+        '\t\tif !C.IsLinux {'
+    )
+    if "if options.AutoRedirect && C.IsLinux {" in tun_text:
+        print(f"[unchanged] {tun_inbound}")
+    elif old_block in tun_text:
+        tun_inbound.write_text(tun_text.replace(old_block, new_block, 1), encoding="utf-8")
+        print(f"[patched] {tun_inbound} (ignore auto_redirect on non-Linux)")
+    else:
+        raise RuntimeError(f"Could not find AutoRedirect block in {tun_inbound}")
     return 0
 
 
