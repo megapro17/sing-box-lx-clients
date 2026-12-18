@@ -199,8 +199,12 @@ jobs:
             sleep 5
           done
           for attempt in 1 2 3; do
-            git -C sing-box submodule update --init --recursive --depth 1 \
-              submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls && break
+            SUBMODULE_PATHS=""
+            PRESENT_SUBMODULES=$(git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
+            for p in submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls; do
+              if echo "$PRESENT_SUBMODULES" | grep -Fxq "$p"; then SUBMODULE_PATHS="$SUBMODULE_PATHS $p"; fi
+            done
+            git -C sing-box submodule update --init --recursive --depth 1 $SUBMODULE_PATHS && break
             if [ "$attempt" = "3" ]; then exit 1; fi
             sleep 5
           done
@@ -374,8 +378,12 @@ jobs:
             sleep 5
           done
           for attempt in 1 2 3; do
-            git -C sing-box submodule update --init --recursive --depth 1 \
-              clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls && break
+            SUBMODULE_PATHS=""
+            PRESENT_SUBMODULES=$(git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
+            for p in clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls; do
+              if echo "$PRESENT_SUBMODULES" | grep -Fxq "$p"; then SUBMODULE_PATHS="$SUBMODULE_PATHS $p"; fi
+            done
+            git -C sing-box submodule update --init --recursive --depth 1 $SUBMODULE_PATHS && break
             if [ "$attempt" = "3" ]; then exit 1; fi
             sleep 5
           done
@@ -509,7 +517,9 @@ jobs:
             Start-Sleep -Seconds 5
           }
           for ($attempt = 1; $attempt -le 3; $attempt++) {
-            git -C sing-box submodule update --init --recursive --depth 1 clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls
+            $present = git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | ForEach-Object { ($_ -split ' ')[1] }
+            $submodulePaths = @('clients/desktop', 'submodules/wireguard-go', 'submodules/sing-tun', 'submodules/gvisor', 'submodules/utls') | Where-Object { $present -contains $_ }
+            git -C sing-box submodule update --init --recursive --depth 1 @submodulePaths
             if ($LASTEXITCODE -eq 0) { break }
             if ($attempt -eq 3) { exit $LASTEXITCODE }
             Start-Sleep -Seconds 5
