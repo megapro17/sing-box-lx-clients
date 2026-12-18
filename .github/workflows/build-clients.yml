@@ -1,6 +1,8 @@
 name: Build sing-box-lx Clients (SFA / SFL / SFW)
 
 on:
+  schedule:
+    - cron: "0 */2 * * *"
   workflow_dispatch:
     inputs:
       lx_tag:
@@ -57,6 +59,7 @@ jobs:
     name: Resolve upstream versions
     runs-on: ubuntu-latest
     outputs:
+      should_build: ${{ steps.meta.outputs.should_build }}
       lx_tag: ${{ steps.meta.outputs.lx_tag }}
       lx_version: ${{ steps.meta.outputs.lx_version }}
       release_tag: ${{ steps.meta.outputs.release_tag }}
@@ -72,10 +75,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_LX_TAG: ${{ inputs.lx_tag }}
-          INPUT_INCLUDE_PRE: ${{ inputs.include_prerelease }}
+          INPUT_INCLUDE_PRE: ${{ github.event_name == 'schedule' && 'true' || inputs.include_prerelease }}
           INPUT_SFA_BRANCH: ${{ inputs.sfa_branch }}
           INPUT_RELEASE_SUFFIX: ${{ inputs.release_suffix }}
           INPUT_OVERWRITE: ${{ inputs.overwrite_release }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           AUTH_HEADER="Authorization: Bearer $GH_TOKEN"
@@ -101,6 +105,17 @@ jobs:
             exit 1
           fi
 
+          EXISTING_TAGS=$(curl -fsSL -H "$AUTH_HEADER" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
+            | jq -r '.[].tag_name')
+
+          if [ "$EVENT_NAME" = "schedule" ] && echo "$EXISTING_TAGS" | grep -Fxq "$LX_TAG"; then
+            echo "should_build=false" >> "$GITHUB_OUTPUT"
+            echo "### Scheduled Check" >> "$GITHUB_STEP_SUMMARY"
+            echo "Latest upstream release \`$LX_TAG\` is already built. Skipping." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           RELEASE_REV=1
           RELEASE_TAG="$LX_TAG"
           if [ -n "$INPUT_RELEASE_SUFFIX" ]; then
@@ -108,9 +123,6 @@ jobs:
             NUM=$(echo "$INPUT_RELEASE_SUFFIX" | grep -oE '[0-9]+$' || true)
             RELEASE_REV="${NUM:-2}"
           elif [ "$INPUT_OVERWRITE" != "true" ]; then
-            EXISTING_TAGS=$(curl -fsSL -H "$AUTH_HEADER" \
-              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
-              | jq -r '.[].tag_name')
             if echo "$EXISTING_TAGS" | grep -Fxq "$RELEASE_TAG"; then
               RELEASE_REV=2
               while echo "$EXISTING_TAGS" | grep -Fxq "${LX_TAG}-r${RELEASE_REV}"; do
@@ -139,6 +151,7 @@ jobs:
           fi
 
           {
+            echo "should_build=true"
             echo "lx_tag=$LX_TAG"
             echo "lx_version=$LX_VERSION"
             echo "release_tag=$RELEASE_TAG"
@@ -162,7 +175,7 @@ jobs:
   build_android:
     name: Build Android (SFA)
     needs: resolve
-    if: ${{ inputs.build_android }}
+    if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_android) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout builder scripts
@@ -317,7 +330,7 @@ jobs:
   build_linux:
     name: Build Linux (SFL ${{ matrix.desktop_arch }})
     needs: resolve
-    if: ${{ inputs.build_linux && needs.resolve.outputs.has_desktop == 'true' }}
+    if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_linux) && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -441,7 +454,7 @@ jobs:
   build_windows:
     name: Build Windows (SFW ${{ matrix.desktop_arch }})
     needs: resolve
-    if: ${{ inputs.build_windows && needs.resolve.outputs.has_desktop == 'true' }}
+    if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_windows) && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -595,8 +608,9 @@ jobs:
       - build_windows
     if: >-
       always()
-      && inputs.publish_release
       && needs.resolve.result == 'success'
+      && needs.resolve.outputs.should_build == 'true'
+      && (github.event_name == 'schedule' || inputs.publish_release)
       && (
         needs.build_android.result == 'success'
         || needs.build_linux.result == 'success'
