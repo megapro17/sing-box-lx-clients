@@ -64,6 +64,28 @@ def main() -> int:
     else:
         raise RuntimeError(f"Could not find AutoRedirect block in {tun_inbound}")
 
+    # Ignore tun.multi_queue on non-Linux / platform-interface platforms
+    mq_old = (
+        '\tif options.MultiQueue {\n'
+        '\t\tif !C.IsLinux || usePlatformInterface {\n'
+        '\t\t\treturn nil, E.New("`multi_queue` is only supported on Linux")\n'
+        '\t\t}'
+    )
+    mq_new = (
+        '\tif options.MultiQueue && C.IsLinux && !usePlatformInterface {\n'
+        '\t\tif !C.IsLinux || usePlatformInterface {\n'
+        '\t\t\treturn nil, E.New("`multi_queue` is only supported on Linux")\n'
+        '\t\t}'
+    )
+    tun_text = tun_inbound.read_text(encoding="utf-8")
+    if "if options.MultiQueue && C.IsLinux && !usePlatformInterface {" in tun_text:
+        print(f"[unchanged] {tun_inbound} (multi_queue)")
+    elif mq_old in tun_text:
+        tun_inbound.write_text(tun_text.replace(mq_old, mq_new, 1), encoding="utf-8")
+        print(f"[patched] {tun_inbound} (ignore multi_queue on non-Linux)")
+    else:
+        raise RuntimeError(f"Could not find MultiQueue block in {tun_inbound}")
+
     if args.update_repo:
         updates_ts = args.box_dir / "clients/desktop/src/main/updates.ts"
         if not updates_ts.is_file():
