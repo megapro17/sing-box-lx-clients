@@ -61,7 +61,7 @@ def patch_strings_xml(text: str, app_name: str) -> str:
 def patch_command_client(text: str) -> str:
     if "fun writeDNSQuery(" in text:
         return text
-    pattern = r"(private inner class ClientHandler\([^)]*\)\s*:\s*CommandClientHandler\s*\{)"
+    pattern = r"(private\s+(?:inner\s+)?class\s+ClientHandler\([^)]*\)\s*:\s*CommandClientHandler\s*\{)"
     replacement = (
         r"\1\n"
         r"        override fun writeDNSQuery(query: io.nekohasekai.libbox.DnsQuery?) {}\n"
@@ -127,10 +127,47 @@ def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tup
 def patch_update_checker(text: str, update_repo: str) -> str:
     old_url = "https://api.github.com/repos/SagerNet/sing-box/releases"
     new_url = f"https://api.github.com/repos/{update_repo}/releases"
+    if new_url not in text:
+        if old_url not in text:
+            raise RuntimeError("Could not find RELEASES_URL in GitHubUpdateChecker.kt")
+        text = text.replace(old_url, new_url, 1)
+
+    old_asset = (
+        "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
+        "        val apkAsset = release.assets.find { asset ->\n"
+        "            asset.name.endsWith(\".apk\") &&\n"
+        "                !asset.name.contains(\"play\") &&\n"
+        "                asset.name.contains(\"legacy-android-5\") == isLegacy\n"
+        "        }\n"
+    )
+    new_asset = (
+        "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
+        "        val apkAssets = release.assets.filter { asset ->\n"
+        "            asset.name.endsWith(\".apk\") &&\n"
+        "                !asset.name.contains(\"play\") &&\n"
+        "                asset.name.contains(\"legacy-android-5\") == isLegacy\n"
+        "        }\n"
+        "        val supportedAbis = Build.SUPPORTED_ABIS\n"
+        "        val apkAsset = apkAssets.find { it.name.endsWith(\"-universal.apk\") }\n"
+        "            ?: apkAssets.firstOrNull { asset ->\n"
+        "                supportedAbis.any { abi -> asset.name.contains(\"-$abi.apk\") }\n"
+        "            }\n"
+        "            ?: apkAssets.firstOrNull()\n"
+    )
+    if new_asset not in text:
+        if old_asset not in text:
+            raise RuntimeError("Could not find APK asset selection in GitHubUpdateChecker.kt")
+        text = text.replace(old_asset, new_asset, 1)
+    return text
+
+
+def patch_settings_screen(text: str, update_repo: str) -> str:
+    old_url = "https://github.com/SagerNet/sing-box-for-android"
+    new_url = f"https://github.com/{update_repo}"
     if new_url in text:
         return text
     if old_url not in text:
-        raise RuntimeError("Could not find RELEASES_URL in GitHubUpdateChecker.kt")
+        raise RuntimeError("Could not find source code URL in SettingsScreen.kt")
     return text.replace(old_url, new_url, 1)
 
 
@@ -191,6 +228,10 @@ def main() -> int:
         patch_file(
             root / "app/src/github/java/io/nekohasekai/sfa/vendor/GitHubUpdateChecker.kt",
             lambda t: patch_update_checker(t, args.update_repo),
+        )
+        patch_file(
+            root / "app/src/main/java/io/nekohasekai/sfa/compose/screen/settings/SettingsScreen.kt",
+            lambda t: patch_settings_screen(t, args.update_repo),
         )
     patch_file(
         root / "app/src/main/java/io/nekohasekai/sfa/utils/CommandClient.kt",

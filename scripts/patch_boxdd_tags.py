@@ -1,12 +1,33 @@
 #!/usr/bin/env python3
-"""Enable pure-Go sing-box-lx protocol tags (xhttp, awg, trusttunnel) in build_boxdd
-without enabling with_lx_command (so SFL/SFW keep full config-ordered group lists)."""
+"""Enable pure-Go sing-box-lx protocol tags (xhttp, awg, trusttunnel, chain, impair)
+in build_boxdd without enabling with_lx_command (so SFL/SFW keep full config-ordered
+group lists), and make shared configs tolerant of platform-only options on non-Linux."""
 
 import argparse
 import pathlib
+import re
 import sys
 
-EXTRA_TAGS = ["with_xhttp", "with_awg", "with_trusttunnel"]
+EXTRA_TAGS = [
+    "with_xhttp",
+    "with_awg",
+    "with_trusttunnel",
+    "with_lx_chain",
+    "with_lx_impair",
+]
+
+
+def patch_text(path: pathlib.Path, label: str, old: str, new: str) -> None:
+    if not path.is_file():
+        raise FileNotFoundError(f"Expected file not found: {path}")
+    text = path.read_text(encoding="utf-8")
+    if new in text:
+        print(f"[unchanged] {path} ({label})")
+        return
+    if old not in text:
+        raise RuntimeError(f"Could not find {label} block in {path}")
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    print(f"[patched] {path} ({label})")
 
 
 def main() -> int:
@@ -28,13 +49,17 @@ def main() -> int:
     if marker not in text:
         raise RuntimeError(f"Could not find buildTags marker in {target}")
 
-    if "with_xhttp" in text:
+    if all(f'"{tag}"' in text for tag in EXTRA_TAGS):
         print(f"[unchanged] {target}")
     else:
+        # Drop an append line injected by an older version of this patcher, if any.
+        pattern = re.compile(re.escape(marker) + r'\n\ttags = append\(tags, [^\n]*\)')
+        text = pattern.sub(marker, text, count=1)
+        if marker not in text:
+            raise RuntimeError(f"Could not find buildTags marker in {target}")
         tags_literal = ", ".join(f'"{t}"' for t in EXTRA_TAGS)
         replacement = f"{marker}\n\ttags = append(tags, {tags_literal})"
-        text = text.replace(marker, replacement, 1)
-        target.write_text(text, encoding="utf-8")
+        target.write_text(text.replace(marker, replacement, 1), encoding="utf-8")
         print(f"[patched] {target} (+{', '.join(EXTRA_TAGS)})")
 
     # Ignore tun.auto_redirect on non-Linux platforms (so one config works on Linux/Android/Windows)
@@ -57,7 +82,7 @@ def main() -> int:
         '\t\tif !C.IsLinux {'
     )
     if "if options.AutoRedirect && C.IsLinux {" in tun_text:
-        print(f"[unchanged] {tun_inbound}")
+        print(f"[unchanged] {tun_inbound} (auto_redirect)")
     elif old_block in tun_text:
         tun_inbound.write_text(tun_text.replace(old_block, new_block, 1), encoding="utf-8")
         print(f"[patched] {tun_inbound} (ignore auto_redirect on non-Linux)")
@@ -85,6 +110,171 @@ def main() -> int:
         print(f"[patched] {tun_inbound} (ignore multi_queue on non-Linux)")
     else:
         raise RuntimeError(f"Could not find MultiQueue block in {tun_inbound}")
+
+    # Ignore Linux-only tun.netns on other platforms instead of failing startup.
+    patch_text(
+        tun_inbound,
+        "netns on non-Linux",
+        '\tif options.NetNs != "" && !C.IsLinux {\n'
+        '\t\treturn nil, E.New("`netns` is only supported on Linux")\n'
+        '\t}\n',
+        '\tif options.NetNs != "" && !C.IsLinux {\n'
+        '\t\t// Patched: ignore netns on non-Linux instead of failing startup\n'
+        '\t\toptions.NetNs = ""\n'
+        '\t}\n',
+    )
+
+    # Ignore Linux-only route.default_mark on other platforms.
+    patch_text(
+        args.box_dir / "route/network.go",
+        "default_mark on non-Linux",
+        '\t} else if options.DefaultMark != 0 && !C.IsLinux {\n'
+        '\t\treturn nil, E.New("`default_mark` is only supported on linux")\n'
+        '\t}\n',
+        '\t} else if options.DefaultMark != 0 && !C.IsLinux {\n'
+        '\t\t// Patched: ignore default_mark on non-Linux instead of failing startup\n'
+        '\t\toptions.DefaultMark = 0\n'
+        '\t}\n',
+    )
+
+    # Ignore Linux-only outbound dial options on other platforms.
+    dialer_default = args.box_dir / "common/dialer/default.go"
+    patch_text(
+        dialer_default,
+        "routing_mark on non-Linux",
+        '\tif options.RoutingMark > 0 {\n'
+        '\t\tif !C.IsLinux {\n'
+        '\t\t\treturn nil, E.New("`routing_mark` is only supported on Linux")\n'
+        '\t\t}\n'
+        '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+        '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+        '\t}\n',
+        '\tif options.RoutingMark > 0 && C.IsLinux {\n'
+        '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+        '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+        '\t}\n',
+    )
+    patch_text(
+        dialer_default,
+        "bind_address_no_port on non-Linux",
+        '\tif options.BindAddressNoPort {\n'
+        '\t\tif !C.IsLinux {\n'
+        '\t\t\treturn nil, E.New("`bind_address_no_port` is only supported on Linux")\n'
+        '\t\t}\n'
+        '\t\tdialer.Control = control.Append(dialer.Control, control.BindAddressNoPort())\n'
+        '\t}\n',
+        '\tif options.BindAddressNoPort && C.IsLinux {\n'
+        '\t\tdialer.Control = control.Append(dialer.Control, control.BindAddressNoPort())\n'
+        '\t}\n',
+    )
+
+    # Ignore tls_spoof on platforms where raw spoofing is unavailable (e.g. Windows arm64).
+    patch_text(
+        args.box_dir / "common/tlsspoof/spoof.go",
+        "tls_spoof on unsupported platform",
+        '\tif !PlatformSupported {\n'
+        '\t\treturn "", 0, E.New("tls_spoof is not supported on this platform")\n'
+        '\t}\n',
+        '\tif !PlatformSupported {\n'
+        '\t\t// Patched: ignore tls_spoof on unsupported platforms instead of failing startup\n'
+        '\t\treturn "", 0, nil\n'
+        '\t}\n',
+    )
+
+    # Ignore Linux-only kTLS on other platforms instead of failing startup.
+    ktls_patches = [
+        (
+            "common/tls/std_client.go",
+            "kTLS client (std)",
+            '\tif options.KernelRx || options.KernelTx {\n'
+            '\t\tif !C.IsLinux {\n'
+            '\t\t\treturn nil, E.New("kTLS is only supported on Linux")\n'
+            '\t\t}\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+            '\t// Patched: ignore kTLS on non-Linux instead of failing startup\n'
+            '\tif (options.KernelRx || options.KernelTx) && C.IsLinux {\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+        ),
+        (
+            "common/tls/utls_client.go",
+            "kTLS client (utls)",
+            '\tif (options.KernelRx || options.KernelTx) && !common.PtrValueOrDefault(options.Reality).Enabled {\n'
+            '\t\tif !C.IsLinux {\n'
+            '\t\t\treturn nil, E.New("kTLS is only supported on Linux")\n'
+            '\t\t}\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+            '\t// Patched: ignore kTLS on non-Linux instead of failing startup\n'
+            '\tif (options.KernelRx || options.KernelTx) && !common.PtrValueOrDefault(options.Reality).Enabled && C.IsLinux {\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+        ),
+        (
+            "common/tls/reality_client.go",
+            "kTLS client (reality)",
+            '\tif options.KernelRx || options.KernelTx {\n'
+            '\t\tif !C.IsLinux {\n'
+            '\t\t\treturn nil, E.New("kTLS is only supported on Linux")\n'
+            '\t\t}\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+            '\t// Patched: ignore kTLS on non-Linux instead of failing startup\n'
+            '\tif (options.KernelRx || options.KernelTx) && C.IsLinux {\n'
+            '\t\tconfig = &KTLSClientConfig{\n',
+        ),
+        (
+            "common/tls/std_server.go",
+            "kTLS server (std)",
+            '\tif options.KernelTx || options.KernelRx {\n'
+            '\t\tif !C.IsLinux {\n'
+            '\t\t\treturn nil, E.New("kTLS is only supported on Linux")\n'
+            '\t\t}\n'
+            '\t\tconfig = &KTlSServerConfig{\n',
+            '\t// Patched: ignore kTLS on non-Linux instead of failing startup\n'
+            '\tif (options.KernelTx || options.KernelRx) && C.IsLinux {\n'
+            '\t\tconfig = &KTlSServerConfig{\n',
+        ),
+        (
+            "common/tls/reality_server.go",
+            "kTLS server (reality)",
+            '\tif options.KernelTx || options.KernelRx {\n'
+            '\t\tif !C.IsLinux {\n'
+            '\t\t\treturn nil, E.New("kTLS is only supported on Linux")\n'
+            '\t\t}\n'
+            '\t\tconfig = &KTlSServerConfig{\n',
+            '\t// Patched: ignore kTLS on non-Linux instead of failing startup\n'
+            '\tif (options.KernelTx || options.KernelRx) && C.IsLinux {\n'
+            '\t\tconfig = &KTlSServerConfig{\n',
+        ),
+    ]
+    for rel_path, label, old, new in ktls_patches:
+        patch_text(args.box_dir / rel_path, label, old, new)
+
+    # Ignore network_namespaces on non-Linux instead of failing startup (stub manager).
+    netns_stub = args.box_dir / "common/netns/manager_stub.go"
+    patch_text(
+        netns_stub,
+        "network_namespaces import cleanup",
+        'import (\n'
+        '\t"github.com/sagernet/sing-box/adapter"\n'
+        '\t"github.com/sagernet/sing-box/option"\n'
+        '\tE "github.com/sagernet/sing/common/exceptions"\n'
+        '\t"github.com/sagernet/sing/common/logger"\n'
+        ')\n',
+        'import (\n'
+        '\t"github.com/sagernet/sing-box/adapter"\n'
+        '\t"github.com/sagernet/sing-box/option"\n'
+        '\t"github.com/sagernet/sing/common/logger"\n'
+        ')\n',
+    )
+    patch_text(
+        netns_stub,
+        "network_namespaces on non-Linux",
+        '\tif len(namespaces) > 0 {\n'
+        '\t\treturn nil, E.New("network namespaces are only supported on Linux")\n'
+        '\t}\n',
+        '\tif len(namespaces) > 0 {\n'
+        '\t\t// Patched: ignore network namespaces on non-Linux instead of failing startup\n'
+        '\t\tlogger.Warn("network namespaces are only supported on Linux, ignoring")\n'
+        '\t}\n',
+    )
 
     if args.update_repo:
         updates_ts = args.box_dir / "clients/desktop/src/main/updates.ts"
