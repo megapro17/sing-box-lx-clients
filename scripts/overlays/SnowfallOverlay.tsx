@@ -134,47 +134,40 @@ export function SnowfallOverlay() {
       ctx.rotate(f.rot);
 
       if (f.near) {
-        const glowRadius = r * 2.7;
-        const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, glowRadius);
         if (isLight) {
-          glow.addColorStop(0, `rgba(86,122,168,${alpha * 0.22})`);
-          glow.addColorStop(0.5, `rgba(86,122,168,${alpha * 0.09})`);
-          glow.addColorStop(1, "rgba(86,122,168,0)");
+          ctx.fillStyle = `rgba(86,122,168,${alpha * 0.1})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(86,122,168,${alpha * 0.14})`;
         } else {
-          glow.addColorStop(0, `rgba(${rgb},${alpha * 0.34})`);
-          glow.addColorStop(0.45, `rgba(${rgb},${alpha * 0.12})`);
-          glow.addColorStop(1, `rgba(${rgb},0)`);
+          ctx.fillStyle = `rgba(${rgb},${alpha * 0.11})`;
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = `rgba(${rgb},${alpha * 0.15})`;
         }
-        ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(0, 0, glowRadius, 0, Math.PI * 2);
+        ctx.arc(0, 0, r * 1.55, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      if (isLight) {
-        ctx.shadowColor = `rgba(44,74,116,${Math.min(0.78, lineAlpha * 0.72)})`;
-        ctx.shadowBlur = r > 2.4 ? 5.5 : 3.2;
-        ctx.shadowOffsetX = 0;
-        ctx.shadowOffsetY = r > 2.4 ? 1.1 : 0.6;
-      }
-
-      ctx.strokeStyle = `rgba(${rgb},${lineAlpha})`;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
+      ctx.beginPath();
 
-      if (r < 2.0 || (f.branches === 1 && r < 3.1)) {
-        ctx.lineWidth = Math.max(0.55, r * 0.2);
+      const simple = r < 2.0 || (f.branches === 1 && r < 3.1);
+      let strokeWidth: number;
+      if (simple) {
+        strokeWidth = Math.max(0.55, r * 0.2);
         for (let i = 0; i < 6; i++) {
           const ang = (i * Math.PI) / 3;
           const len = r * (i % 2 === 0 ? 1 : 0.72);
-          ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(Math.cos(ang) * len, Math.sin(ang) * len * f.stretch);
-          ctx.stroke();
         }
       } else {
-        // Six-arm crystals: classic dendrite, pointed star, or hexagonal plate.
-        ctx.lineWidth = Math.max(0.7, Math.min(1.65, r * 0.13));
+        strokeWidth = Math.max(0.7, Math.min(1.65, r * 0.13));
         const mainLen = r * 1.05;
         const branchLen =
           r * (f.stubby ? 0.22 : f.shape === 1 ? 0.27 : f.shape === 2 ? 0.3 : 0.36);
@@ -190,16 +183,21 @@ export function SnowfallOverlay() {
                   : [0.62];
 
         if (f.shape === 2) {
-          ctx.beginPath();
+          let firstX = 0;
+          let firstY = 0;
           for (let i = 0; i < 6; i++) {
             const ang = (i * Math.PI) / 3;
             const hx = Math.cos(ang) * r * 0.36;
             const hy = Math.sin(ang) * r * 0.36 * f.stretch;
-            if (i === 0) ctx.moveTo(hx, hy);
-            else ctx.lineTo(hx, hy);
+            if (i === 0) {
+              firstX = hx;
+              firstY = hy;
+              ctx.moveTo(hx, hy);
+            } else {
+              ctx.lineTo(hx, hy);
+            }
           }
-          ctx.closePath();
-          ctx.stroke();
+          ctx.lineTo(firstX, firstY);
         }
 
         for (let i = 0; i < 6; i++) {
@@ -208,11 +206,8 @@ export function SnowfallOverlay() {
           const sin = Math.sin(ang);
           const tipX = cos * mainLen;
           const tipY = sin * mainLen * f.stretch;
-
-          ctx.beginPath();
           ctx.moveTo(0, 0);
           ctx.lineTo(tipX, tipY);
-          ctx.stroke();
 
           for (const pos of branchPositions) {
             const baseX = cos * mainLen * pos;
@@ -220,10 +215,8 @@ export function SnowfallOverlay() {
             const len = branchLen * (1.08 - pos * 0.55);
             for (const side of [-1, 1]) {
               const bAng = ang + side * (Math.PI / 3);
-              ctx.beginPath();
               ctx.moveTo(baseX, baseY);
               ctx.lineTo(baseX + Math.cos(bAng) * len, baseY + Math.sin(bAng) * len * f.stretch);
-              ctx.stroke();
             }
           }
 
@@ -231,14 +224,24 @@ export function SnowfallOverlay() {
             const tip = r * 0.16;
             for (const side of [-1, 1]) {
               const bAng = ang + side * (Math.PI / 3);
-              ctx.beginPath();
               ctx.moveTo(tipX, tipY);
               ctx.lineTo(tipX + Math.cos(bAng) * tip, tipY + Math.sin(bAng) * tip * f.stretch);
-              ctx.stroke();
             }
           }
         }
+      }
 
+      // Light theme: single batched outline stroke instead of costly shadowBlur.
+      if (isLight) {
+        ctx.strokeStyle = `rgba(44,74,116,${Math.min(0.68, lineAlpha * 0.64)})`;
+        ctx.lineWidth = strokeWidth * 2.2;
+        ctx.stroke();
+      }
+      ctx.strokeStyle = `rgba(${rgb},${lineAlpha})`;
+      ctx.lineWidth = strokeWidth;
+      ctx.stroke();
+
+      if (!simple) {
         ctx.fillStyle = `rgba(${rgb},${Math.min(1, lineAlpha * 0.9)})`;
         ctx.beginPath();
         ctx.arc(0, 0, Math.max(0.65, r * 0.11), 0, Math.PI * 2);
