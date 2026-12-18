@@ -191,9 +191,19 @@ jobs:
       - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
           set -euo pipefail
-          git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
-            https://github.com/Leadaxe/sing-box-lx.git sing-box
-          git -C sing-box submodule update --init --recursive --depth 1
+          for attempt in 1 2 3; do
+            rm -rf sing-box
+            git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
+              https://github.com/Leadaxe/sing-box-lx.git sing-box && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            sleep 5
+          done
+          for attempt in 1 2 3; do
+            git -C sing-box submodule update --init --recursive --depth 1 \
+              submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            sleep 5
+          done
           if [ "${{ needs.resolve.outputs.release_tag }}" != "${{ needs.resolve.outputs.lx_tag }}" ]; then
             git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}" || true
             git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
@@ -356,9 +366,19 @@ jobs:
       - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
           set -euo pipefail
-          git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
-            https://github.com/Leadaxe/sing-box-lx.git sing-box
-          git -C sing-box submodule update --init --recursive --depth 1
+          for attempt in 1 2 3; do
+            rm -rf sing-box
+            git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 \
+              https://github.com/Leadaxe/sing-box-lx.git sing-box && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            sleep 5
+          done
+          for attempt in 1 2 3; do
+            git -C sing-box submodule update --init --recursive --depth 1 \
+              clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls && break
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            sleep 5
+          done
           if [ "${{ needs.resolve.outputs.release_tag }}" != "${{ needs.resolve.outputs.lx_tag }}" ]; then
             git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}" || true
             git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
@@ -481,10 +501,19 @@ jobs:
       - name: Clone Leadaxe/sing-box-lx and submodules
         shell: pwsh
         run: |
-          git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 https://github.com/Leadaxe/sing-box-lx.git sing-box
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C sing-box submodule update --init --recursive --depth 1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            if (Test-Path sing-box) { Remove-Item -Recurse -Force sing-box }
+            git clone --branch "${{ needs.resolve.outputs.lx_tag }}" --depth 1 https://github.com/Leadaxe/sing-box-lx.git sing-box
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Start-Sleep -Seconds 5
+          }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            git -C sing-box submodule update --init --recursive --depth 1 clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls
+            if ($LASTEXITCODE -eq 0) { break }
+            if ($attempt -eq 3) { exit $LASTEXITCODE }
+            Start-Sleep -Seconds 5
+          }
           if ("${{ needs.resolve.outputs.release_tag }}" -ne "${{ needs.resolve.outputs.lx_tag }}") {
             git -C sing-box tag -d "${{ needs.resolve.outputs.lx_tag }}"
             git -C sing-box tag -f "${{ needs.resolve.outputs.release_tag }}"
