@@ -171,6 +171,45 @@ def patch_settings_screen(text: str, update_repo: str) -> str:
     return text.replace(old_url, new_url, 1)
 
 
+def patch_snowfall_activity(text: str) -> str:
+    if "SnowfallOverlay()" in text:
+        return text
+    old_block = (
+        "            setContent {\n"
+        "                Theme {\n"
+        "                    App()\n"
+        "                }\n"
+        "            }\n"
+    )
+    new_block = (
+        "            setContent {\n"
+        "                Theme {\n"
+        "                    Box(modifier = Modifier.fillMaxSize()) {\n"
+        "                        App()\n"
+        "                        io.nekohasekai.sfa.compose.component.SnowfallOverlay()\n"
+        "                    }\n"
+        "                }\n"
+        "            }\n"
+    )
+    if old_block not in text:
+        raise RuntimeError("Could not find setContent/App block in MainActivity.kt")
+    return text.replace(old_block, new_block, 1)
+
+
+def patch_snowfall_overlay(root: pathlib.Path) -> None:
+    source = pathlib.Path(__file__).resolve().parent / "overlays" / "Snowfall.kt"
+    if not source.is_file():
+        raise FileNotFoundError(f"Expected overlay source not found: {source}")
+    target = root / "app/src/main/java/io/nekohasekai/sfa/compose/component/Snowfall.kt"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    content = source.read_text(encoding="utf-8")
+    if target.is_file() and target.read_text(encoding="utf-8") == content:
+        print(f"[unchanged] {target}")
+    else:
+        target.write_text(content, encoding="utf-8")
+        print(f"[patched] {target} (new-year snowfall overlay)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sfa_dir", type=pathlib.Path, help="Path to sing-box-for-android checkout")
@@ -236,6 +275,11 @@ def main() -> int:
     patch_file(
         root / "app/src/main/java/io/nekohasekai/sfa/utils/CommandClient.kt",
         patch_command_client,
+    )
+    patch_snowfall_overlay(root)
+    patch_file(
+        root / "app/src/main/java/io/nekohasekai/sfa/compose/MainActivity.kt",
+        patch_snowfall_activity,
     )
     if not args.skip_groups_patch:
         patch_file(

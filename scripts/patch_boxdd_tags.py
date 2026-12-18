@@ -17,17 +17,74 @@ EXTRA_TAGS = [
 ]
 
 
-def patch_text(path: pathlib.Path, label: str, old: str, new: str) -> None:
+def patch_text(path: pathlib.Path, label: str, old: str, new: str, required: bool = True) -> None:
     if not path.is_file():
+        if not required:
+            print(f"[skipped] {path} ({label}: file not present in this version)")
+            return
         raise FileNotFoundError(f"Expected file not found: {path}")
     text = path.read_text(encoding="utf-8")
     if new in text:
         print(f"[unchanged] {path} ({label})")
         return
     if old not in text:
+        if not required:
+            print(f"[skipped] {path} ({label}: block not present in this version)")
+            return
         raise RuntimeError(f"Could not find {label} block in {path}")
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
     print(f"[patched] {path} ({label})")
+
+
+def patch_desktop_snowfall(box_dir: pathlib.Path) -> None:
+    source = pathlib.Path(__file__).resolve().parent / "overlays" / "SnowfallOverlay.tsx"
+    if not source.is_file():
+        raise FileNotFoundError(f"Expected overlay source not found: {source}")
+    renderer = box_dir / "clients/desktop/src/renderer/src"
+    main_tsx = renderer / "main.tsx"
+    if not main_tsx.is_file():
+        raise FileNotFoundError(f"Expected file not found: {main_tsx}")
+    target = renderer / "SnowfallOverlay.tsx"
+    content = source.read_text(encoding="utf-8")
+    if target.is_file() and target.read_text(encoding="utf-8") == content:
+        print(f"[unchanged] {target}")
+    else:
+        target.write_text(content, encoding="utf-8")
+        print(f"[patched] {target} (new-year snowfall overlay)")
+
+    text = main_tsx.read_text(encoding="utf-8")
+    import_marker = 'import { createDesktopHost } from "./host";'
+    if 'from "./SnowfallOverlay"' not in text:
+        if import_marker not in text:
+            raise RuntimeError(f"Could not find host import in {main_tsx}")
+        text = text.replace(
+            import_marker,
+            import_marker + '\nimport { SnowfallOverlay } from "./SnowfallOverlay";',
+            1,
+        )
+    if "<SnowfallOverlay />" not in text:
+        old_render = (
+            "  <StrictMode>\n"
+            "    <App desktop={desktop} />\n"
+            "  </StrictMode>,\n"
+        )
+        new_render = (
+            "  <StrictMode>\n"
+            "    <>\n"
+            "      <App desktop={desktop} />\n"
+            "      <SnowfallOverlay />\n"
+            "    </>\n"
+            "  </StrictMode>,\n"
+        )
+        if old_render not in text:
+            raise RuntimeError(f"Could not find App render block in {main_tsx}")
+        text = text.replace(old_render, new_render, 1)
+    original = main_tsx.read_text(encoding="utf-8")
+    if text == original:
+        print(f"[unchanged] {main_tsx}")
+    else:
+        main_tsx.write_text(text, encoding="utf-8")
+        print(f"[patched] {main_tsx} (snowfall overlay render)")
 
 
 def main() -> int:
@@ -87,7 +144,7 @@ def main() -> int:
         tun_inbound.write_text(tun_text.replace(old_block, new_block, 1), encoding="utf-8")
         print(f"[patched] {tun_inbound} (ignore auto_redirect on non-Linux)")
     else:
-        raise RuntimeError(f"Could not find AutoRedirect block in {tun_inbound}")
+        print(f"[skipped] {tun_inbound} (auto_redirect: block not present in this version)")
 
     # Ignore tun.multi_queue on non-Linux / platform-interface platforms
     mq_old = (
@@ -109,7 +166,7 @@ def main() -> int:
         tun_inbound.write_text(tun_text.replace(mq_old, mq_new, 1), encoding="utf-8")
         print(f"[patched] {tun_inbound} (ignore multi_queue on non-Linux)")
     else:
-        raise RuntimeError(f"Could not find MultiQueue block in {tun_inbound}")
+        print(f"[skipped] {tun_inbound} (multi_queue: not present in this version)")
 
     # Ignore Linux-only tun.netns on other platforms instead of failing startup.
     patch_text(
@@ -122,6 +179,7 @@ def main() -> int:
         '\t\t// Patched: ignore netns on non-Linux instead of failing startup\n'
         '\t\toptions.NetNs = ""\n'
         '\t}\n',
+        required=False,
     )
 
     # Ignore Linux-only route.default_mark on other platforms.
@@ -135,6 +193,7 @@ def main() -> int:
         '\t\t// Patched: ignore default_mark on non-Linux instead of failing startup\n'
         '\t\toptions.DefaultMark = 0\n'
         '\t}\n',
+        required=False,
     )
 
     # Ignore Linux-only outbound dial options on other platforms.
@@ -153,6 +212,7 @@ def main() -> int:
         '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
         '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
         '\t}\n',
+        required=False,
     )
     patch_text(
         dialer_default,
@@ -166,6 +226,7 @@ def main() -> int:
         '\tif options.BindAddressNoPort && C.IsLinux {\n'
         '\t\tdialer.Control = control.Append(dialer.Control, control.BindAddressNoPort())\n'
         '\t}\n',
+        required=False,
     )
 
     # Ignore tls_spoof on platforms where raw spoofing is unavailable (e.g. Windows arm64).
@@ -179,6 +240,7 @@ def main() -> int:
         '\t\t// Patched: ignore tls_spoof on unsupported platforms instead of failing startup\n'
         '\t\treturn "", 0, nil\n'
         '\t}\n',
+        required=False,
     )
 
     # Ignore Linux-only kTLS on other platforms instead of failing startup.
@@ -245,7 +307,7 @@ def main() -> int:
         ),
     ]
     for rel_path, label, old, new in ktls_patches:
-        patch_text(args.box_dir / rel_path, label, old, new)
+        patch_text(args.box_dir / rel_path, label, old, new, required=False)
 
     # Ignore network_namespaces on non-Linux instead of failing startup (stub manager).
     netns_stub = args.box_dir / "common/netns/manager_stub.go"
@@ -263,6 +325,7 @@ def main() -> int:
         '\t"github.com/sagernet/sing-box/option"\n'
         '\t"github.com/sagernet/sing/common/logger"\n'
         ')\n',
+        required=False,
     )
     patch_text(
         netns_stub,
@@ -274,7 +337,10 @@ def main() -> int:
         '\t\t// Patched: ignore network namespaces on non-Linux instead of failing startup\n'
         '\t\tlogger.Warn("network namespaces are only supported on Linux, ignoring")\n'
         '\t}\n',
+        required=False,
     )
+
+    patch_desktop_snowfall(args.box_dir)
 
     if args.update_repo:
         updates_ts = args.box_dir / "clients/desktop/src/main/updates.ts"

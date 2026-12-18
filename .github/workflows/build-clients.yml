@@ -136,7 +136,10 @@ jobs:
           if [ -n "$INPUT_SFA_BRANCH" ]; then
             SFA_BRANCH="$INPUT_SFA_BRANCH"
           elif [[ "$LX_VERSION" == 1.15.* ]]; then
-            SFA_BRANCH="dev"
+            # SFA dev moved to sing-ffi bindings on 2026-12-13, while the current
+            # sing-box-lx 1.15 tags still build the classic gomobile libbox.aar.
+            # Pin the last compatible dev commit until Leadaxe ships sing-ffi.
+            SFA_BRANCH="651fed99bc690c6a3cfed00a03032123237dc2d9"
           else
             SFA_BRANCH="main"
           fi
@@ -237,10 +240,13 @@ jobs:
           ls -lh libbox.aar
 
       - name: Clone SagerNet/sing-box-for-android
+        env:
+          SFA_REF: ${{ needs.resolve.outputs.sfa_branch }}
         run: |
           set -euo pipefail
-          git clone --branch "${{ needs.resolve.outputs.sfa_branch }}" --depth 1 \
-            https://github.com/SagerNet/sing-box-for-android.git sfa
+          mkdir -p sfa
+          curl -fsSL "https://github.com/SagerNet/sing-box-for-android/archive/${SFA_REF}.tar.gz" \
+            | tar -xz --strip-components=1 -C sfa
           mkdir -p sfa/app/libs
           cp sing-box/libbox.aar sfa/app/libs/libbox.aar
 
