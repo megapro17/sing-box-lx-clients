@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Patch Leadaxe/sing-box-lx cmd/internal/build_libbox/main.go for official SFA:
-1. Restore upstream SagerNet tags omitted by Leadaxe (`with_clash_api`, `with_usbip`)
-   so the Android core matches upstream SFA capabilities + lx protocols.
-2. Drop `with_lx_command` so libbox uses standard config-ordered group lists
-   instead of LxBox's 10-item truncated/reordered readGroupListLx.
-3. Skip building libbox-legacy.aar (Android 5 / SDK 21) since we only build
-   modern SDK 24+ APKs, cutting gomobile bind time in half.
+"""Prepare sing-box-lx libbox build for official SFA.
+
+1.14: patches cmd/internal/build_libbox/main.go to restore upstream tags
+(`with_clash_api`, `with_usbip`), drop `with_lx_command` (so official SFA keeps
+full config-ordered group lists instead of LxBox's truncated/reordered ones),
+and skip libbox-legacy.aar.
+
+1.15+: upstream builds libbox with sing-ffi from experimental/libbox/ffi.json.
+The workflow invokes `make -f Makefile.lx lx-libbox` with tag overrides instead,
+so this script only verifies the new layout and leaves files untouched.
 """
 
 import argparse
@@ -20,6 +23,11 @@ def main() -> int:
 
     target = args.box_dir / "cmd/internal/build_libbox/main.go"
     if not target.is_file():
+        ffi_config = args.box_dir / "experimental/libbox/ffi.json"
+        makefile_lx = args.box_dir / "Makefile.lx"
+        if ffi_config.is_file() and makefile_lx.is_file():
+            print(f"[unchanged] sing-ffi libbox build detected ({ffi_config}, {makefile_lx})")
+            return 0
         raise FileNotFoundError(f"Expected file not found: {target}")
 
     text = target.read_text(encoding="utf-8")

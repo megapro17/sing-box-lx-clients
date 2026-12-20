@@ -8,8 +8,8 @@ GitHub Actions workflow для ручной сборки официальных 
   - Заглушка `writeDNSQuery` + фикс `GroupsViewModel` через `getGroup(tag)` (сохраняется исходный порядок серверов и показываются все узлы без лимита 10)
   - Новогодний снегопад: Compose-оверлей `Snowfall.kt` поверх UI (кристаллы трёх форм, ветер/интенсивность случайны при каждом запуске)
   - Автообновление выбирает `-universal.apk` или APK под ABI устройства; ссылка «Source code» ведёт в этот репозиторий, ссылка на документацию оставлена `sing-box.sagernet.org`
-- **Linux (SFL):** `SFL-<ver>-amd64.deb`, `SFL-<ver>-x86_64.rpm`, `SFL-<ver>-x64.pkg.tar.zst`
-- **Windows (SFW):** `SFW-<ver>-x64.exe`
+- **Linux (SFL):** `SFL-<ver>-amd64.deb`, `SFL-<ver>-arm64.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`)
+- **Windows (SFW):** `SFW-<ver>-x64.exe`, `SFW-<ver>-arm64.exe`
 - **SFL/SFW:** canvas-оверлей `SnowfallOverlay.tsx` поверх интерфейса (те же три формы снежинок, тёмная/светлая тема, случайный ветер/интенсивность при запуске)
 - **boxdd SFL/SFW:** теги `with_xhttp`, `with_awg`, `with_trusttunnel`, `with_lx_chain`, `with_lx_impair` (без `with_lx_command`, чтобы списки групп оставались полными и в порядке конфига); Linux-only поля конфига (`tun.auto_redirect`, `tun.multi_queue`, `tun.netns`, `route.default_mark`, `routing_mark`, `bind_address_no_port`, `tls_spoof`, kTLS, `network_namespaces`) на неподдерживаемых платформах игнорируются вместо ошибки старта
 
@@ -34,8 +34,3 @@ GitHub Actions workflow для ручной сборки официальных 
 | `WINDOWS_CERTIFICATES_P12` | *(опционально)* base64 `.p12`/`.pfx` CodeSigning-сертификата для SFW |
 | `WINDOWS_P12_PASSWORD` | *(опционально)* пароль от `.p12` |
 
-Если хочешь использовать тот же ключ, которым мы уже подписали тестовый APK:
-```bash
-base64 -w0 /home/megapro17/.gemini/antigravity/scratch/sfa-lx/app/release.keystore
-```
-(пароль: `sfalxpass`, alias: `sfa-lx`).

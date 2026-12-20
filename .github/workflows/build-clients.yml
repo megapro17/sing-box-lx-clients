@@ -16,7 +16,7 @@ on:
         default: true
         type: boolean
       sfa_branch:
-        description: "SagerNet/sing-box-for-android branch (empty = auto: dev for 1.15, main for 1.14)"
+        description: "SagerNet/sing-box-for-android ref (empty = use upstream submodule pin, fallback main)"
         required: false
         default: ""
         type: string
@@ -26,12 +26,12 @@ on:
         default: true
         type: boolean
       build_linux:
-        description: "Build Linux SFL packages (deb + rpm + pacman: x64, arm64, armv7l)"
+        description: "Build Linux SFL packages (deb + rpm + pacman: x64, arm64)"
         required: false
         default: true
         type: boolean
       build_windows:
-        description: "Build Windows SFW installers (x64, x86, arm64)"
+        description: "Build Windows SFW installers (x64, arm64)"
         required: false
         default: true
         type: boolean
@@ -133,16 +133,9 @@ jobs:
           fi
           RELEASE_VERSION="${RELEASE_TAG#v}"
 
-          if [ -n "$INPUT_SFA_BRANCH" ]; then
-            SFA_BRANCH="$INPUT_SFA_BRANCH"
-          elif [[ "$LX_VERSION" == 1.15.* ]]; then
-            # SFA dev moved to sing-ffi bindings on 2026-12-13, while the current
-            # sing-box-lx 1.15 tags still build the classic gomobile libbox.aar.
-            # Pin the last compatible dev commit until Leadaxe ships sing-ffi.
-            SFA_BRANCH="651fed99bc690c6a3cfed00a03032123237dc2d9"
-          else
-            SFA_BRANCH="main"
-          fi
+          # Empty means "use the clients/android commit pinned by the upstream
+          # sing-box-lx tag" (resolved after clone, fallback main).
+          SFA_BRANCH="$INPUT_SFA_BRANCH"
 
           RAW_GO_VER=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${LX_TAG}/go.version" | tr -d '[:space:]')
           GO_VERSION="${RAW_GO_VER#go}"
@@ -170,7 +163,7 @@ jobs:
             echo "### Resolved Build Matrix"
             echo "- **Upstream sing-box-lx tag:** \`$LX_TAG\` (prerelease=\`$IS_PRE\`)"
             echo "- **Release tag:** \`$RELEASE_TAG\` (rev=\`$RELEASE_REV\`)"
-            echo "- **SFA branch:** \`$SFA_BRANCH\`"
+            echo "- **SFA ref:** \`${SFA_BRANCH:-upstream submodule pin}\`"
             echo "- **Go version:** \`$GO_VERSION\`"
             echo "- **Desktop client available:** \`$HAS_DESKTOP\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -246,11 +239,25 @@ jobs:
         env:
           JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
           ANDROID_NDK_HOME: ${{ steps.setup_ndk.outputs.ndk-path }}
+          LX_VERSION: ${{ needs.resolve.outputs.lx_version }}
         run: |
           set -euo pipefail
-          make lib_install
-          export PATH="$PATH:$(go env GOPATH)/bin"
-          make lib_android
+          if [ -f Makefile.lx ] && grep -q '^lx-libbox:' Makefile.lx; then
+            # 1.15+: upstream builds libbox with sing-ffi; Makefile.lx applies lx tags.
+            # Keep upstream tags (with_clash_api, with_usbip) but omit with_lx_command
+            # so official SFA keeps full config-ordered group lists.
+            make -f Makefile.lx lx-libbox \
+              LX_FFI_PLATFORM=android-main \
+              LX_FFI_OUT=build/ffi \
+              LX_VERSION="${LX_VERSION}" \
+              LX_FFI_TAGS_REMOVE="" \
+              LX_FFI_TAGS_ADD="with_xhttp with_awg with_lx_chain with_lx_idle_suspend with_trusttunnel with_lx_impair"
+            cp build/ffi/libbox.aar libbox.aar
+          else
+            make lib_install
+            export PATH="$PATH:$(go env GOPATH)/bin"
+            make lib_android
+          fi
           ls -lh libbox.aar
 
       - name: Clone SagerNet/sing-box-for-android
@@ -258,6 +265,11 @@ jobs:
           SFA_REF: ${{ needs.resolve.outputs.sfa_branch }}
         run: |
           set -euo pipefail
+          if [ -z "$SFA_REF" ]; then
+            SFA_REF=$(git -C sing-box ls-tree HEAD clients/android | awk '{print $3}')
+            if [ -z "$SFA_REF" ]; then SFA_REF="main"; fi
+          fi
+          echo "Cloning SagerNet/sing-box-for-android@${SFA_REF}"
           mkdir -p sfa
           curl -fsSL "https://github.com/SagerNet/sing-box-for-android/archive/${SFA_REF}.tar.gz" \
             | tar -xz --strip-components=1 -C sfa
@@ -304,9 +316,10 @@ jobs:
           else
             echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set — generating ephemeral self-signed keystore."
             echo "> **Warning:** Android APK signed with an ephemeral keystore. Set \`ANDROID_KEYSTORE_BASE64\`, \`ANDROID_KEYSTORE_PASS\`, \`ANDROID_ALIAS_NAME\`, \`ANDROID_ALIAS_PASS\` secrets for in-place updates." >> "$GITHUB_STEP_SUMMARY"
-            PASS="sfalxpass"
+            PASS=$(openssl rand -hex 24)
+            echo "::add-mask::$PASS"
             ALIAS="sfa-lx"
-            APASS="sfalxpass"
+            APASS="$PASS"
             keytool -genkeypair -storetype JKS \
               -keystore sfa/app/release.keystore \
               -alias "$ALIAS" \
@@ -358,7 +371,6 @@ jobs:
         include:
           - { desktop_arch: x64, rust_target: x86_64-unknown-linux-gnu, go_arm: "" }
           - { desktop_arch: arm64, rust_target: aarch64-unknown-linux-gnu, go_arm: "" }
-          - { desktop_arch: armv7l, rust_target: armv7-unknown-linux-gnueabihf, go_arm: "7" }
     steps:
       - name: Checkout builder scripts
         env:
@@ -495,7 +507,6 @@ jobs:
       matrix:
         include:
           - { desktop_arch: x64, rust_target: x86_64-pc-windows-msvc }
-          - { desktop_arch: x86, rust_target: i686-pc-windows-msvc }
           - { desktop_arch: arm64, rust_target: aarch64-pc-windows-msvc }
     steps:
       - name: Checkout builder scripts
@@ -605,7 +616,7 @@ jobs:
             $certPass = $env:WINDOWS_P12_PASSWORD
           } else {
             Write-Host "::warning::WINDOWS_CERTIFICATES_P12 secret not set — generating self-signed CodeSigning certificate (accepted by boxdd)."
-            $certPass = "sfwlxpass"
+            $certPass = [Guid]::NewGuid().ToString("N") + [Guid]::NewGuid().ToString("N")
             $securePass = ConvertTo-SecureString -String $certPass -Force -AsPlainText
             $cert = New-SelfSignedCertificate `
               -Type CodeSigningCert `
@@ -688,6 +699,6 @@ jobs:
 
             ### Included
             - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, `libbox.aar` compiled from source without `with_lx_command` so group lists stay full and config-ordered natively).
-            - **Linux (SFL):** `.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`, `armv7l`) — `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`.
-            - **Windows (SFW):** `.exe` installers (`x64`, `x86`, `arm64`) — same `sing-box-lx` daemon, plus `tun.auto_redirect: true` is silently ignored on non-Linux so a single config works across Android, Linux, and Windows.
+            - **Linux (SFL):** `.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`) — `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`.
+            - **Windows (SFW):** `.exe` installers (`x64`, `arm64`) — same `sing-box-lx` daemon, plus `tun.auto_redirect: true` is silently ignored on non-Linux so a single config works across Android, Linux, and Windows.
           files: release-assets/*
