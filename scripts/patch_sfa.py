@@ -61,10 +61,17 @@ def patch_strings_xml(text: str, app_name: str) -> str:
 def patch_command_client(text: str) -> str:
     if "fun writeDNSQuery(" in text:
         return text
+    # sing-ffi bindings (SFA 1.15 dev+, functions like newCommandClient) expose
+    # DnsQuery as a non-null value type; the old gomobile bindings used DnsQuery?.
+    query_type = (
+        "io.nekohasekai.libbox.DnsQuery"
+        if "newCommandClient" in text
+        else "io.nekohasekai.libbox.DnsQuery?"
+    )
     pattern = r"(private\s+(?:inner\s+)?class\s+ClientHandler\([^)]*\)\s*:\s*CommandClientHandler\s*\{)"
     replacement = (
         r"\1\n"
-        r"        override fun writeDNSQuery(query: io.nekohasekai.libbox.DnsQuery?) {}\n"
+        rf"        override fun writeDNSQuery(query: {query_type}) {{}}\n"
     )
     text, count = re.subn(pattern, replacement, text, count=1)
     if count != 1:

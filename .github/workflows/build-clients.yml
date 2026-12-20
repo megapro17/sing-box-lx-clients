@@ -16,7 +16,7 @@ on:
         default: true
         type: boolean
       sfa_branch:
-        description: "SagerNet/sing-box-for-android ref (empty = use upstream submodule pin, fallback main)"
+        description: "SagerNet/sing-box-for-android branch/tag/commit (empty = auto: dev for 1.15, main for 1.14)"
         required: false
         default: ""
         type: string
@@ -133,9 +133,15 @@ jobs:
           fi
           RELEASE_VERSION="${RELEASE_TAG#v}"
 
-          # Empty means "use the clients/android commit pinned by the upstream
-          # sing-box-lx tag" (resolved after clone, fallback main).
-          SFA_BRANCH="$INPUT_SFA_BRANCH"
+          if [ -n "$INPUT_SFA_BRANCH" ]; then
+            SFA_BRANCH="$INPUT_SFA_BRANCH"
+          elif [[ "$LX_VERSION" == 1.15.* ]]; then
+            # SFA dev tracks 1.15 and uses the sing-ffi libbox bindings shipped
+            # by sing-box-lx 1.15 (1.14 main still uses the classic bindings).
+            SFA_BRANCH="dev"
+          else
+            SFA_BRANCH="main"
+          fi
 
           RAW_GO_VER=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${LX_TAG}/go.version" | tr -d '[:space:]')
           GO_VERSION="${RAW_GO_VER#go}"
@@ -163,7 +169,7 @@ jobs:
             echo "### Resolved Build Matrix"
             echo "- **Upstream sing-box-lx tag:** \`$LX_TAG\` (prerelease=\`$IS_PRE\`)"
             echo "- **Release tag:** \`$RELEASE_TAG\` (rev=\`$RELEASE_REV\`)"
-            echo "- **SFA ref:** \`${SFA_BRANCH:-upstream submodule pin}\`"
+            echo "- **SFA branch:** \`$SFA_BRANCH\`"
             echo "- **Go version:** \`$GO_VERSION\`"
             echo "- **Desktop client available:** \`$HAS_DESKTOP\`"
           } >> "$GITHUB_STEP_SUMMARY"
@@ -265,10 +271,7 @@ jobs:
           SFA_REF: ${{ needs.resolve.outputs.sfa_branch }}
         run: |
           set -euo pipefail
-          if [ -z "$SFA_REF" ]; then
-            SFA_REF=$(git -C sing-box ls-tree HEAD clients/android | awk '{print $3}')
-            if [ -z "$SFA_REF" ]; then SFA_REF="main"; fi
-          fi
+          if [ -z "$SFA_REF" ]; then SFA_REF="main"; fi
           echo "Cloning SagerNet/sing-box-for-android@${SFA_REF}"
           mkdir -p sfa
           curl -fsSL "https://github.com/SagerNet/sing-box-for-android/archive/${SFA_REF}.tar.gz" \
