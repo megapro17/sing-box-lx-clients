@@ -16,6 +16,34 @@ import pathlib
 import sys
 
 
+def patch_ffi_libbox_layout(box_dir: pathlib.Path) -> None:
+    """Keep lx libbox API compatible with current SFA dev.
+
+    sing-box-lx 1.15's ShellSession interface lacks StderrFD(), while SFA dev
+    implements and calls it. Add a stub that reports no stderr descriptor so
+    the generated sing-ffi bindings match SFA without touching app code.
+    """
+    ssh_shell = box_dir / "experimental/libbox/ssh_shell.go"
+    text = ssh_shell.read_text(encoding="utf-8")
+    if "StderrFD()" not in text:
+        if "MasterFD() int32" not in text:
+            raise RuntimeError(f"Could not find MasterFD in {ssh_shell}")
+        text = text.replace("MasterFD() int32", "MasterFD() int32\n\tStderrFD() int32", 1)
+        ssh_shell.write_text(text, encoding="utf-8")
+        print(f"[patched] {ssh_shell} (ShellSession.StderrFD)")
+
+    native = box_dir / "experimental/libbox/native_shell_session.go"
+    text = native.read_text(encoding="utf-8")
+    if "nativeShellSession) StderrFD()" not in text:
+        marker = "func (s *nativeShellSession) Resize("
+        if marker not in text:
+            raise RuntimeError(f"Could not find Resize marker in {native}")
+        stub = "func (s *nativeShellSession) StderrFD() int32 {\n\treturn -1\n}\n\n"
+        text = text.replace(marker, stub + marker, 1)
+        native.write_text(text, encoding="utf-8")
+        print(f"[patched] {native} (nativeShellSession.StderrFD)")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("box_dir", type=pathlib.Path, help="Path to sing-box-lx checkout")
@@ -26,7 +54,8 @@ def main() -> int:
         ffi_config = args.box_dir / "experimental/libbox/ffi.json"
         makefile_lx = args.box_dir / "Makefile.lx"
         if ffi_config.is_file() and makefile_lx.is_file():
-            print(f"[unchanged] sing-ffi libbox build detected ({ffi_config}, {makefile_lx})")
+            patch_ffi_libbox_layout(args.box_dir)
+            print(f"[patched] sing-ffi libbox build detected ({ffi_config}, {makefile_lx})")
             return 0
         raise FileNotFoundError(f"Expected file not found: {target}")
 
