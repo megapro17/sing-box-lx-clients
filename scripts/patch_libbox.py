@@ -16,12 +16,13 @@ import pathlib
 import sys
 
 
-def patch_ffi_libbox_layout(box_dir: pathlib.Path) -> None:
-    """Keep lx libbox API compatible with current SFA dev.
+def patch_shell_session_compat(box_dir: pathlib.Path) -> None:
+    """Keep lx libbox API compatible with current SFA.
 
-    sing-box-lx 1.15's ShellSession interface lacks StderrFD(), while SFA dev
-    implements and calls it. Add a stub that reports no stderr descriptor so
-    the generated sing-ffi bindings match SFA without touching app code.
+    Both 1.14 and 1.15 lx libbox ShellSession interfaces lack StderrFD(),
+    while current SFA implements and calls it. Add a stub that reports no
+    stderr descriptor so the generated bindings match SFA without touching
+    app code.
     """
     ssh_shell = box_dir / "experimental/libbox/ssh_shell.go"
     text = ssh_shell.read_text(encoding="utf-8")
@@ -54,10 +55,12 @@ def main() -> int:
         ffi_config = args.box_dir / "experimental/libbox/ffi.json"
         makefile_lx = args.box_dir / "Makefile.lx"
         if ffi_config.is_file() and makefile_lx.is_file():
-            patch_ffi_libbox_layout(args.box_dir)
+            patch_shell_session_compat(args.box_dir)
             print(f"[patched] sing-ffi libbox build detected ({ffi_config}, {makefile_lx})")
             return 0
         raise FileNotFoundError(f"Expected file not found: {target}")
+
+    patch_shell_session_compat(args.box_dir)
 
     text = target.read_text(encoding="utf-8")
     changed = False
