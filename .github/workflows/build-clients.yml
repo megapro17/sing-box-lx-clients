@@ -200,8 +200,8 @@ jobs:
           for attempt in 1 2 3; do
             SUBMODULE_PATHS=""
             PRESENT_SUBMODULES=$(git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
-            for p in submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls; do
-              if echo "$PRESENT_SUBMODULES" | grep -Fxq "$p"; then SUBMODULE_PATHS="$SUBMODULE_PATHS $p"; fi
+            for p in $PRESENT_SUBMODULES; do
+              case "$p" in submodules/*) SUBMODULE_PATHS="$SUBMODULE_PATHS $p" ;; esac
             done
             git -C sing-box submodule update --init --recursive --depth 1 $SUBMODULE_PATHS && break
             if [ "$attempt" = "3" ]; then exit 1; fi
@@ -395,8 +395,8 @@ jobs:
           for attempt in 1 2 3; do
             SUBMODULE_PATHS=""
             PRESENT_SUBMODULES=$(git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | awk '{print $2}')
-            for p in clients/desktop submodules/wireguard-go submodules/sing-tun submodules/gvisor submodules/utls; do
-              if echo "$PRESENT_SUBMODULES" | grep -Fxq "$p"; then SUBMODULE_PATHS="$SUBMODULE_PATHS $p"; fi
+            for p in $PRESENT_SUBMODULES; do
+              case "$p" in clients/desktop|submodules/*) SUBMODULE_PATHS="$SUBMODULE_PATHS $p" ;; esac
             done
             git -C sing-box submodule update --init --recursive --depth 1 $SUBMODULE_PATHS && break
             if [ "$attempt" = "3" ]; then exit 1; fi
@@ -532,7 +532,7 @@ jobs:
           }
           for ($attempt = 1; $attempt -le 3; $attempt++) {
             $present = git -C sing-box config -f .gitmodules --get-regexp '^submodule\..*\.path$' | ForEach-Object { ($_ -split ' ')[1] }
-            $submodulePaths = @('clients/desktop', 'submodules/wireguard-go', 'submodules/sing-tun', 'submodules/gvisor', 'submodules/utls') | Where-Object { $present -contains $_ }
+            $submodulePaths = $present | Where-Object { $_ -eq 'clients/desktop' -or $_ -like 'submodules/*' }
             git -C sing-box submodule update --init --recursive --depth 1 @submodulePaths
             if ($LASTEXITCODE -eq 0) { break }
             if ($attempt -eq 3) { exit $LASTEXITCODE }
