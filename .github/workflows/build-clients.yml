@@ -138,7 +138,10 @@ jobs:
           elif [[ "$LX_VERSION" == 1.15.* ]]; then
             # SFA dev tracks 1.15 and uses the sing-ffi libbox bindings shipped
             # by sing-box-lx 1.15 (1.14 main still uses the classic bindings).
-            SFA_BRANCH="dev"
+            # Pinned to the last commit before "Adopt pull-based SendTaildropFiles
+            # in libbox" (75fba13e), whose TaildropSendHandler API matches the
+            # libbox.aar built from sing-box-lx 1.15.
+            SFA_BRANCH="5d4ae5f877230d2bb8340ca24527e401fa90ab82"
           else
             SFA_BRANCH="main"
           fi
@@ -483,7 +486,17 @@ jobs:
           CGO_ENABLED: "0"
           GOARM: ${{ matrix.go_arm }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: pnpm -C sing-box/clients/desktop package:linux -- deb rpm pacman ${{ matrix.desktop_arch }}
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if pnpm -C sing-box/clients/desktop package:linux -- deb rpm pacman ${{ matrix.desktop_arch }}; then
+              break
+            fi
+            if [ "$attempt" = "3" ]; then exit 1; fi
+            echo "package attempt $attempt failed, retrying..."
+            rm -rf sing-box/clients/desktop/release
+            sleep 10
+          done
 
       - name: Stage Linux package artifacts
         run: |
