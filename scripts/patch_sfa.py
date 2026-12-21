@@ -278,11 +278,14 @@ def main() -> int:
 
     if args.write_metadata:
         args.write_metadata.parent.mkdir(parents=True, exist_ok=True)
+        metadata = {"version_code": final_version_code}
+        if args.lx_version:
+            metadata["version_name"] = args.lx_version
         args.write_metadata.write_text(
-            json.dumps({"version_code": final_version_code}) + "\n",
+            json.dumps(metadata) + "\n",
             encoding="utf-8",
         )
-        print(f"[wrote] {args.write_metadata} (version_code={final_version_code})")
+        print(f"[wrote] {args.write_metadata} ({metadata})")
 
     patch_file(
         root / "app/build.gradle.kts",
