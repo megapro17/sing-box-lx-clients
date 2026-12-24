@@ -151,6 +151,7 @@ def patch_desktop_linux_autostart(box_dir: pathlib.Path) -> None:
             new_import = (
                 old_import
                 + 'import * as dbus from "dbus-next";\n'
+                + 'import { trayEnabled } from "./settings";\n'
             )
             old_head = (
                 "export function updateTrayVisibility(enabled: boolean) {\n"
