@@ -110,10 +110,25 @@ jobs:
             | jq -r '.[].tag_name')
 
           if [ "$EVENT_NAME" = "schedule" ] && echo "$EXISTING_TAGS" | grep -Fxq "$LX_TAG"; then
-            echo "should_build=false" >> "$GITHUB_OUTPUT"
-            echo "### Scheduled Check" >> "$GITHUB_STEP_SUMMARY"
-            echo "Latest upstream release \`$LX_TAG\` is already built. Skipping." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
+            # The newest upstream release is often a 1.15 prerelease; if it is
+            # already built, fall back to the latest stable 1.14 release so that
+            # line does not starve while prereleases keep flowing.
+            STABLE_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
+              "https://api.github.com/repos/Leadaxe/sing-box-lx/releases/latest")
+            STABLE_TAG=$(echo "$STABLE_JSON" | jq -r '.tag_name')
+            if [ -n "$STABLE_TAG" ] && [ "$STABLE_TAG" != "null" ] \
+                && ! echo "$EXISTING_TAGS" | grep -Fxq "$STABLE_TAG"; then
+              echo "Latest upstream release \`$LX_TAG\` is built; building latest stable \`$STABLE_TAG\`."
+              REL_JSON="$STABLE_JSON"
+              LX_TAG="$STABLE_TAG"
+              IS_PRE=$(echo "$REL_JSON" | jq -r '.prerelease')
+              LX_VERSION="${LX_TAG#v}"
+            else
+              echo "should_build=false" >> "$GITHUB_OUTPUT"
+              echo "### Scheduled Check" >> "$GITHUB_STEP_SUMMARY"
+              echo "Latest upstream release \`$LX_TAG\` is already built. Skipping." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
           fi
 
           RELEASE_REV=1
