@@ -65,8 +65,46 @@ def patch_update_checker(text: str, update_repo: str) -> str:
             raise RuntimeError("Could not find RELEASES_URL in GitHubUpdateChecker.kt")
         text = text.replace(old_url, new_url, 1)
 
+    # STABLE track used "$RELEASES_URL/latest", which on GitHub means the newest
+    # non-prerelease release (1.14.x); the fork's 1.15 releases are prereleases, so
+    # stable-track clients were stuck on 1.14 and beta-track clients never saw a
+    # newer 1.15. Read the full list on both tracks and pick max via compareVersions.
+    if '"$RELEASES_URL/latest"' in text:
+        text = text.replace('"$RELEASES_URL/latest"', '"$RELEASES_URL?per_page=100"', 1)
     if "$RELEASES_URL?per_page=3" in text:
         text = text.replace("$RELEASES_URL?per_page=3", "$RELEASES_URL?per_page=100", 1)
+
+    old_decode = (
+        "        val releases = when (track) {\n"
+        "            UpdateTrack.STABLE -> listOf(json.decodeFromString<GitHubRelease>(content))\n"
+        "            UpdateTrack.BETA -> json.decodeFromString<List<GitHubRelease>>(content)\n"
+        "        }\n"
+    )
+    new_decode = (
+        "        // Both tracks read the full release list and pick the highest lx version.\n"
+        "        val releases = json.decodeFromString<List<GitHubRelease>>(content)\n"
+    )
+    if new_decode not in text:
+        if old_decode not in text:
+            raise RuntimeError("Could not find releases decode in GitHubUpdateChecker.kt")
+        text = text.replace(old_decode, new_decode, 1)
+
+    # Skip releases that do not ship Android APKs/metadata (e.g. desktop-only
+    # builds) so selecting the highest version never yields UpdateInfo=null.
+    old_filter = (
+        "        val release = releases.filter { !it.draft }.reduceOrNull { best, candidate ->\n"
+    )
+    new_filter = (
+        "        val release = releases.filter { candidate ->\n"
+        "            !candidate.draft &&\n"
+        "                candidate.assets.any { it.name == METADATA_FILENAME } &&\n"
+        "                candidate.assets.any { it.name.endsWith(\".apk\") }\n"
+        "        }.reduceOrNull { best, candidate ->\n"
+    )
+    if new_filter not in text:
+        if old_filter not in text:
+            raise RuntimeError("Could not find release filter in GitHubUpdateChecker.kt")
+        text = text.replace(old_filter, new_filter, 1)
 
     old_asset = (
         "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
@@ -76,7 +114,7 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         "                asset.name.contains(\"legacy-android-5\") == isLegacy\n"
         "        }\n"
     )
-    new_asset = (
+    universal_first_asset = (
         "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
         "        val apkAssets = release.assets.filter { asset ->\n"
         "            asset.name.endsWith(\".apk\") &&\n"
@@ -90,10 +128,28 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         "            }\n"
         "            ?: apkAssets.firstOrNull()\n"
     )
+    new_asset = (
+        "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
+        "        val apkAssets = release.assets.filter { asset ->\n"
+        "            asset.name.endsWith(\".apk\") &&\n"
+        "                !asset.name.contains(\"play\") &&\n"
+        "                asset.name.contains(\"legacy-android-5\") == isLegacy\n"
+        "        }\n"
+        "        val supportedAbis = Build.SUPPORTED_ABIS\n"
+        "        // Prefer the ABI-specific APK (40 MB vs 128 MB universal): faster download\n"
+        "        // and fewer OEM package-installer edge cases. Universal is the fallback.\n"
+        "        val apkAsset = apkAssets.firstOrNull { asset ->\n"
+        "            supportedAbis.any { abi -> asset.name.endsWith(\"-$abi.apk\") }\n"
+        "        } ?: apkAssets.firstOrNull { it.name.endsWith(\"-universal.apk\") }\n"
+        "            ?: apkAssets.firstOrNull()\n"
+    )
     if new_asset not in text:
-        if old_asset not in text:
+        if old_asset in text:
+            text = text.replace(old_asset, new_asset, 1)
+        elif universal_first_asset in text:
+            text = text.replace(universal_first_asset, new_asset, 1)
+        else:
             raise RuntimeError("Could not find APK asset selection in GitHubUpdateChecker.kt")
-        text = text.replace(old_asset, new_asset, 1)
 
     if "private fun compareVersions(" not in text:
         anchor = "    fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo? {"
@@ -129,6 +185,63 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         libbox_import = "import io.nekohasekai.libbox.Libbox\n"
         if libbox_import in text and "Libbox." not in text.replace(libbox_import, "", 1):
             text = text.replace(libbox_import, "", 1)
+    return text
+
+
+def patch_update_state(text: str) -> str:
+    """Drop a cached APK when a different update is offered.
+
+    Vendor.downloadAndInstall reuses UpdateState.cachedApkFile whenever it exists,
+    so a previously downloaded (or failed/cancelled) update.apk would be installed
+    again after a newer release appeared, silently reverting/sticking the app.
+    """
+    old_set = (
+        "    fun setUpdate(info: UpdateInfo?) {\n"
+        "        updateInfo.value = info\n"
+        "        hasUpdate.value = info != null\n"
+        "        saveToCache(info)\n"
+        "    }\n"
+    )
+    new_set = (
+        "    fun setUpdate(info: UpdateInfo?) {\n"
+        "        val previous = updateInfo.value\n"
+        "        if (info == null || previous == null ||\n"
+        "            previous.versionCode != info.versionCode ||\n"
+        "            previous.versionName != info.versionName ||\n"
+        "            previous.downloadUrl != info.downloadUrl\n"
+        "        ) {\n"
+        "            cachedApkFile.value = null\n"
+        "            Settings.cachedApkPath = \"\"\n"
+        "        }\n"
+        "        updateInfo.value = info\n"
+        "        hasUpdate.value = info != null\n"
+        "        saveToCache(info)\n"
+        "    }\n"
+    )
+    if new_set not in text:
+        if old_set not in text:
+            raise RuntimeError("Could not find setUpdate in UpdateState.kt")
+        text = text.replace(old_set, new_set, 1)
+
+    old_clear_cache = (
+        "    private fun clearCache() {\n"
+        "        Settings.cachedUpdateInfo = \"\"\n"
+        "        Settings.cachedApkPath = \"\"\n"
+        "        Settings.lastShownUpdateVersion = 0\n"
+        "    }\n"
+    )
+    new_clear_cache = (
+        "    private fun clearCache() {\n"
+        "        cachedApkFile.value = null\n"
+        "        Settings.cachedUpdateInfo = \"\"\n"
+        "        Settings.cachedApkPath = \"\"\n"
+        "        Settings.lastShownUpdateVersion = 0\n"
+        "    }\n"
+    )
+    if new_clear_cache not in text:
+        if old_clear_cache not in text:
+            raise RuntimeError("Could not find clearCache in UpdateState.kt")
+        text = text.replace(old_clear_cache, new_clear_cache, 1)
     return text
 
 

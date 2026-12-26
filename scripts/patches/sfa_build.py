@@ -57,9 +57,15 @@ def encode_lx_version_code(version: str) -> int:
     """Deterministic Android versionCode that is monotonic for lx release tags.
 
     SFA's upstream VERSION_CODE stays constant between lx rc releases, which broke
-    update cache invalidation and the "update available" dialog deduplication.
-    Pack major/minor/patch, lx build number, prerelease stage/number and -rN into
-    31 bits (Android's versionCode limit is 2.1B).
+    update cache invalidation, the in-app update checker and the "update available"
+    dialog deduplication. Pack major/minor/patch, lx build number, prerelease
+    stage/number and -rN into 31 bits (Android's versionCode limit is 2.1B).
+
+    Bit layout (high to low): major(3) minor(5) patch(4) lx(8) stage(2)
+    stage_number(6) revision(3). Revision has 3 bits so auto-bumped -r2..-r7
+    releases stay strictly increasing; earlier builds used 2 revision bits, and
+    the new layout keeps all previously published tags non-decreasing (final
+    releases get identical codes, prerelease codes grow within the same version).
     """
     trimmed = version.strip()
     if trimmed.startswith("v"):
@@ -103,13 +109,13 @@ def encode_lx_version_code(version: str) -> int:
     minor = max(0, min(minor, 31))
     patch = max(0, min(patch, 15))
     lx_number = max(0, min(lx_number, 255))
-    stage_number = max(0, min(stage_number, 127))
-    revision = max(0, min(revision, 3))
+    stage_number = max(0, min(stage_number, 63))
+    revision = max(0, min(revision, 7))
     return (
         ((((((major << 5) | minor) << 4) | patch) << 8 | lx_number) << 2 | stage)
-        << 7
+        << 6
         | stage_number
-    ) << 2 | revision
+    ) << 3 | revision
 
 
 def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tuple[str, int]:

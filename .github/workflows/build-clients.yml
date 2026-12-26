@@ -205,6 +205,9 @@ jobs:
           git clone --branch "${{ github.ref_name }}" --depth 1 \
             "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
 
+      - name: Run builder unit tests
+        run: python3 -m unittest discover -s builder/scripts/tests -v
+
       - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
           set -euo pipefail
