@@ -138,10 +138,10 @@ jobs:
           elif [[ "$LX_VERSION" == 1.15.* ]]; then
             # SFA dev tracks 1.15 and uses the sing-ffi libbox bindings shipped
             # by sing-box-lx 1.15 (1.14 main still uses the classic bindings).
-            # Pinned to the last commit before "Adopt pull-based SendTaildropFiles
-            # in libbox" (75fba13e), whose TaildropSendHandler API matches the
-            # libbox.aar built from sing-box-lx 1.15.
-            SFA_BRANCH="5d4ae5f877230d2bb8340ca24527e401fa90ab82"
+            # Pinned to SFA dev after it adopted the pull-based SendTaildropFiles
+            # and AutoRedirectHandler.RedirectPacketFileDescriptor APIs, which
+            # match the libbox.aar built from sing-box-lx 1.15 (rc.12+).
+            SFA_BRANCH="72d9c4f495e0aa451b0ee17c7a54a6ceacb298d3"
           else
             SFA_BRANCH="main"
           fi
