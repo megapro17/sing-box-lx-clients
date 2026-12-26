@@ -124,12 +124,75 @@ def patch_groups_viewmodel(text: str) -> str:
     return text
 
 
+def encode_lx_version_code(version: str) -> int:
+    """Deterministic Android versionCode that is monotonic for lx release tags.
+
+    SFA's upstream VERSION_CODE stays constant between lx rc releases, which broke
+    update cache invalidation and the "update available" dialog deduplication.
+    Pack major/minor/patch, lx build number, prerelease stage/number and -rN into
+    31 bits (Android's versionCode limit is 2.1B).
+    """
+    trimmed = version.strip()
+    if trimmed.startswith("v"):
+        trimmed = trimmed[1:]
+    core_text, _, pre_text = trimmed.partition("-")
+    core = []
+    for part in core_text.split("."):
+        digits = ""
+        for char in part:
+            if not char.isdigit():
+                break
+            digits += char
+        core.append(int(digits) if digits else 0)
+    while len(core) < 3:
+        core.append(0)
+    major, minor, patch = core[0], core[1], core[2]
+
+    tokens = [token for token in re.split(r"[.-]", pre_text) if token]
+    index = 0
+    lx_number = 0
+    if index + 1 < len(tokens) and tokens[index].lower() == "lx" and tokens[index + 1].isdigit():
+        lx_number = int(tokens[index + 1])
+        index += 2
+
+    # Stage ordering: alpha < beta < rc < final (stable).
+    stage = 3
+    stage_number = 0
+    stage_values = {"alpha": 0, "beta": 1, "rc": 2}
+    if index < len(tokens) and tokens[index].lower() in stage_values:
+        stage = stage_values[tokens[index].lower()]
+        index += 1
+        if index < len(tokens) and tokens[index].isdigit():
+            stage_number = int(tokens[index])
+            index += 1
+
+    revision = 0
+    if index < len(tokens) and re.fullmatch(r"r\d+", tokens[index].lower()):
+        revision = int(tokens[index][1:])
+
+    major = max(0, min(major, 7))
+    minor = max(0, min(minor, 31))
+    patch = max(0, min(patch, 15))
+    lx_number = max(0, min(lx_number, 255))
+    stage_number = max(0, min(stage_number, 127))
+    revision = max(0, min(revision, 3))
+    return (
+        ((((((major << 5) | minor) << 4) | patch) << 8 | lx_number) << 2 | stage)
+        << 7
+        | stage_number
+    ) << 2 | revision
+
+
 def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tuple[str, int]:
     match = re.search(r"^VERSION_CODE=(\d+)", text, flags=re.MULTILINE)
     if not match:
         raise RuntimeError("Could not find VERSION_CODE in version.properties")
-    version_code = int(match.group(1)) + max(0, rev - 1)
-    if rev > 1:
+    upstream_code = int(match.group(1))
+    if lx_version:
+        version_code = encode_lx_version_code(lx_version)
+    else:
+        version_code = upstream_code + max(0, rev - 1)
+    if version_code != upstream_code:
         text, count = re.subn(
             r"^VERSION_CODE=\d+",
             f"VERSION_CODE={version_code}",
@@ -153,6 +216,63 @@ def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tup
     return text, version_code
 
 
+ANDROID_VERSION_COMPARATOR = '''    // libbox.CompareSemver (badversion.Parse) drops everything after the first
+    // "-lx.N" prerelease component, so 1.15.0-lx.1-rc.12 and -rc.13 look equal.
+    // Compare lx tags ourselves, including rc ordering and -rN revisions.
+    private fun compareVersions(left: String, right: String): Int {
+        val (leftCore, leftPre) = splitVersion(left)
+        val (rightCore, rightPre) = splitVersion(right)
+        for (index in 0 until maxOf(leftCore.size, rightCore.size)) {
+            val l = leftCore.getOrElse(index) { 0 }
+            val r = rightCore.getOrElse(index) { 0 }
+            if (l != r) return l.compareTo(r)
+        }
+        if (leftPre.isEmpty() && rightPre.isEmpty()) return 0
+        if (leftPre.isEmpty()) return 1
+        if (rightPre.isEmpty()) return -1
+        val common = minOf(leftPre.size, rightPre.size)
+        for (index in 0 until common) {
+            val l = leftPre[index]
+            val r = rightPre[index]
+            val lNum = l.toLongOrNull()
+            val rNum = r.toLongOrNull()
+            val result = when {
+                lNum != null && rNum != null -> lNum.compareTo(rNum)
+                lNum != null -> -1
+                rNum != null -> 1
+                else -> l.compareTo(r)
+            }
+            if (result != 0) return result
+        }
+        if (leftPre.size == rightPre.size) return 0
+        val longerPre = if (leftPre.size > rightPre.size) leftPre else rightPre
+        val next = longerPre[common]
+        val isRevision = next.length > 1 && next[0] == 'r' && next.drop(1).all { it.isDigit() }
+        if (isRevision) {
+            return if (leftPre.size > rightPre.size) 1 else -1
+        }
+        return if (leftPre.size > rightPre.size) -1 else 1
+    }
+
+    private fun splitVersion(version: String): Pair<List<Int>, List<String>> {
+        val trimmed = version.trim().removePrefix("v")
+        val separator = trimmed.indexOf('-')
+        val coreText = if (separator >= 0) trimmed.substring(0, separator) else trimmed
+        val prereleaseText = if (separator >= 0) trimmed.substring(separator + 1) else ""
+        val core = coreText.split('.').map { part ->
+            part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0
+        }
+        val prerelease = if (prereleaseText.isEmpty()) {
+            emptyList()
+        } else {
+            prereleaseText.split('.', '-').filter { it.isNotEmpty() }
+        }
+        return core to prerelease
+    }
+
+'''
+
+
 def patch_update_checker(text: str, update_repo: str) -> str:
     old_url = "https://api.github.com/repos/SagerNet/sing-box/releases"
     new_url = f"https://api.github.com/repos/{update_repo}/releases"
@@ -160,6 +280,9 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         if old_url not in text:
             raise RuntimeError("Could not find RELEASES_URL in GitHubUpdateChecker.kt")
         text = text.replace(old_url, new_url, 1)
+
+    if "$RELEASES_URL?per_page=3" in text:
+        text = text.replace("$RELEASES_URL?per_page=3", "$RELEASES_URL?per_page=100", 1)
 
     old_asset = (
         "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
@@ -187,6 +310,41 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         if old_asset not in text:
             raise RuntimeError("Could not find APK asset selection in GitHubUpdateChecker.kt")
         text = text.replace(old_asset, new_asset, 1)
+
+    if "private fun compareVersions(" not in text:
+        anchor = "    fun checkUpdate(track: UpdateTrack, githubToken: String): UpdateInfo? {"
+        if anchor not in text:
+            raise RuntimeError("Could not find checkUpdate in GitHubUpdateChecker.kt")
+        text = text.replace(anchor, ANDROID_VERSION_COMPARATOR + anchor, 1)
+        replacements = [
+            (
+                "if (compareSemver(candidate.version, best.version)) candidate else best",
+                "if (compareVersions(candidate.version, best.version) > 0) candidate else best",
+            ),
+            (
+                "if (Libbox.compareSemver(candidate.version, best.version)) candidate else best",
+                "if (compareVersions(candidate.version, best.version) > 0) candidate else best",
+            ),
+            (
+                "if (!compareSemver(release.version, BuildConfig.VERSION_NAME)) {",
+                "if (compareVersions(release.version, BuildConfig.VERSION_NAME) <= 0) {",
+            ),
+            (
+                "if (!Libbox.compareSemver(release.version, BuildConfig.VERSION_NAME)) {",
+                "if (compareVersions(release.version, BuildConfig.VERSION_NAME) <= 0) {",
+            ),
+        ]
+        matched = 0
+        for old, new in replacements:
+            if old in text:
+                text = text.replace(old, new, 1)
+                matched += 1
+        if matched < 2:
+            raise RuntimeError("Could not find version comparison in GitHubUpdateChecker.kt")
+        text = text.replace("import io.nekohasekai.libbox.compareSemver\n", "", 1)
+        libbox_import = "import io.nekohasekai.libbox.Libbox\n"
+        if libbox_import in text and "Libbox." not in text.replace(libbox_import, "", 1):
+            text = text.replace(libbox_import, "", 1)
     return text
 
 
