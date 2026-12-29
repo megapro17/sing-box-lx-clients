@@ -763,6 +763,9 @@ jobs:
       - name: Publish Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # gh resolves the repository from git in cwd unless GH_REPO is set;
+          # the workspace root here is not a git checkout (only `builder/` is).
+          GH_REPO: ${{ github.repository }}
           RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
           LX_TAG: ${{ needs.resolve.outputs.lx_tag }}
           IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
