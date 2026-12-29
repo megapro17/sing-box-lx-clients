@@ -723,11 +723,15 @@ jobs:
       - build_android
       - build_linux
       - build_windows
+    # Do not publish a partial release if any enabled build target failed or was cancelled.
     if: >-
       always()
       && needs.resolve.result == 'success'
       && needs.resolve.outputs.should_build == 'true'
       && (github.event_name == 'schedule' || inputs.publish_release)
+      && (needs.build_android.result == 'success' || needs.build_android.result == 'skipped')
+      && (needs.build_linux.result == 'success' || needs.build_linux.result == 'skipped')
+      && (needs.build_windows.result == 'success' || needs.build_windows.result == 'skipped')
       && (
         needs.build_android.result == 'success'
         || needs.build_linux.result == 'success'
@@ -762,9 +766,15 @@ jobs:
           RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
           LX_TAG: ${{ needs.resolve.outputs.lx_tag }}
           IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
+          SFA_REF: ${{ needs.resolve.outputs.sfa_branch }}
+          GO_VERSION: ${{ needs.resolve.outputs.go_version }}
         run: |
           set -euo pipefail
-          sed "s/@LX_TAG@/${LX_TAG}/g" builder/scripts/release-notes.md > release-notes.md
+          python3 builder/scripts/generate_release_notes.py \
+            --lx-tag "$LX_TAG" \
+            --sfa-ref "$SFA_REF" \
+            --go-version "$GO_VERSION" \
+            --output release-notes.md
           bash builder/scripts/publish_release.sh \
             "$RELEASE_TAG" \
             "sing-box-lx clients $RELEASE_TAG" \
