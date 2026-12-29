@@ -21,8 +21,41 @@ GitHub Actions workflow для ручной сборки официальных 
 2. Перейди во вкладку **Actions → Build sing-box-lx Clients (SFA / SFL / SFW) → Run workflow**.
 3. По умолчанию:
    - `lx_tag` пустой → автоматически подхватит самый свежий релиз/пререлиз `Leadaxe/sing-box-lx` (например `v1.15.0-lx.1-rc.2`);
-   - соберутся Android, Linux и Windows и опубликуются в **GitHub Releases**.
+   - соберутся Android, Linux и Windows и опубликуются в **GitHub Releases**;
+   - `sfa_branch` пустой → для 1.14 берётся SFA `main`, для 1.15 — SFA `dev`-коммит, соответствующий базовой версии релиза lx (`base **v1.15.0-beta.N**` в описании релиза; см. ниже);
+   - `publish_release=true` → релиз публикуется скриптом `scripts/publish_release.sh` с ретраями GitHub API (5xx/502/Unicorn) и проверкой, что все ассеты загружены.
 4. Локальные тесты патчеров: `python3 -m unittest discover -s scripts/tests -v` (тот же прогон идёт в CI перед сборкой SFA).
+
+## SFA ref и ошибки совместимости
+
+У 1.15 `libbox.aar` собирается из `sing-box-lx` с sing-ffi-биндингами, и API между upstream-бетами меняется (например, в `1.15.0-beta.7` `TailscaleHostname` переименован в `DeviceHostname`, а `openURL` заменён на `links`). Поэтому жёстко закреплённый старый SFA-коммит ломает Android-сборку при выходе нового lx-rc:
+
+```
+e: PlatformInterfaceWrapper.kt: 'tailscaleHostname' overrides nothing.
+e: ProxyService.kt: Class 'ProxyService' is not abstract and does not implement abstract member: fun deviceHostname(): String
+e: VPNAuthChallengeContent.kt: Unresolved reference 'openURL'
+```
+
+Workflow больше не пинит SFA на фиксированный SHA: job `resolve` читает из описания lx-релиза базовую версию (`base **v1.15.0-beta.7**`), находит в `SagerNet/sing-box-for-android` ветку `dev` коммит `Bump version <база>` и собирает его. Если подходящий коммит ещё не появился, используется `dev` HEAD с warning в summary.
+
+Если Android упал в `:app:compileOtherReleaseKotlin` с `overrides nothing` / `does not implement abstract member` / `Unresolved reference`:
+
+1. Посмотри базовую версию в релизе lx (первая строка описания релиза) и найди соответствующий SFA-коммит:
+   ```bash
+   gh api 'repos/SagerNet/sing-box-for-android/commits?sha=dev&per_page=100' \
+     --jq '.[] | select((.commit.message|split("\n")[0]) == "Bump version 1.15.0-beta.7") | .sha'
+   ```
+2. Запусти **Actions → Run workflow**, укажи `lx_tag` (например `v1.15.0-lx.1-rc.16`) и `sfa_branch=<найденный SHA>` (или обнови auto-резолвер, если SFA поменял формат сообщений).
+3. Если SFA `dev` уже ушёл вперёд на следующую бету, а lx ещё на старой — auto-резолвер сам выберет коммит под базу lx; ручной `sfa_branch` нужен только для обхода или отладки.
+
+## Публикация релиза и частично загруженные ассеты
+
+Раньше `softprops/action-gh-release` мог упасть на 502/Unicorn уже после загрузки части файлов, и релиз оставался без APK, а job — красным. Теперь `scripts/publish_release.sh` создаёт/обновляет релиз и загружает ассеты через `gh release upload --clobber` с 5 попытками и проверяет наличие всех файлов после загрузки.
+
+Если публикация всё же прервалась или нужно перезалить существующий релиз целиком (например, после падения Android-сборки в `v1.15.0-lx.1-rc.16` остались только Linux/Windows-ассеты):
+
+- Запусти workflow_dispatch с `lx_tag=<тег lx>`, `overwrite_release=true` и `publish_release=true` — все job'ы пересоберутся, а `--clobber` перезальёт существующие файлы и `SHA256SUMS.txt`.
+- Либо пересобери только Android с `build_linux=false`, `build_windows=false`, но помни: `SHA256SUMS.txt` будет пересчитан только по Android-ассетам (для полного релиза лучше пересборка всех платформ).
 
 ## Обновления SFA: частые причины «не ставится обновлением»
 

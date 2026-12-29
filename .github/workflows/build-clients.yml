@@ -153,10 +153,25 @@ jobs:
           elif [[ "$LX_VERSION" == 1.15.* ]]; then
             # SFA dev tracks 1.15 and uses the sing-ffi libbox bindings shipped
             # by sing-box-lx 1.15 (1.14 main still uses the classic bindings).
-            # Pinned to SFA dev after it adopted the pull-based SendTaildropFiles
-            # and AutoRedirectHandler.RedirectPacketFileDescriptor APIs, which
-            # match the libbox.aar built from sing-box-lx 1.15 (rc.12+).
-            SFA_BRANCH="72d9c4f495e0aa451b0ee17c7a54a6ceacb298d3"
+            # libbox API changes between upstream betas, so match SFA dev to the
+            # upstream base recorded in the lx release notes (e.g. base
+            # **v1.15.0-beta.7**) instead of pinning a stale commit.
+            BASE_VER=$(echo "$REL_JSON" | jq -r '.body // ""' \
+              | grep -oE 'base \*\*v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?' \
+              | head -n1 | sed -E 's/^base \*\*v//' || true)
+            SFA_BRANCH=""
+            if [ -n "$BASE_VER" ]; then
+              SFA_BRANCH=$(curl -fsSL -H "$AUTH_HEADER" \
+                "https://api.github.com/repos/SagerNet/sing-box-for-android/commits?sha=dev&per_page=100" \
+                | jq -r --arg v "$BASE_VER" '[.[] | select((.commit.message | split("\n")[0]) == ("Bump version " + $v)) | .sha][0] // empty' \
+                || true)
+            fi
+            if [ -z "$SFA_BRANCH" ]; then
+              SFA_BRANCH="dev"
+              echo "::warning::No SFA dev commit matching base \`${BASE_VER:-unknown}\`; falling back to dev HEAD (libbox API mismatch possible)."
+            else
+              echo "Resolved SFA dev commit for base \`${BASE_VER}\`: ${SFA_BRANCH}"
+            fi
           else
             SFA_BRANCH="main"
           fi
@@ -295,7 +310,7 @@ jobs:
           if [ -z "$SFA_REF" ]; then SFA_REF="main"; fi
           echo "Cloning SagerNet/sing-box-for-android@${SFA_REF}"
           mkdir -p sfa
-          curl -fsSL "https://github.com/SagerNet/sing-box-for-android/archive/${SFA_REF}.tar.gz" \
+          curl -fsSL --retry 3 --retry-delay 5 "https://github.com/SagerNet/sing-box-for-android/archive/${SFA_REF}.tar.gz" \
             | tar -xz --strip-components=1 -C sfa
           mkdir -p sfa/app/libs
           cp sing-box/libbox.aar sfa/app/libs/libbox.aar
@@ -370,6 +385,18 @@ jobs:
       - name: Build SFA release APKs
         working-directory: sfa
         run: ./gradlew assembleOtherRelease -x lintVitalAnalyzeOtherRelease -x lintVitalOtherRelease --no-daemon
+
+      - name: Diagnose SFA build failure
+        if: failure()
+        env:
+          SFA_REF: ${{ needs.resolve.outputs.sfa_branch }}
+          LX_TAG: ${{ needs.resolve.outputs.lx_tag }}
+        run: |
+          {
+            echo "### SFA build failed"
+            echo "If Gradle failed in \`:app:compileOtherReleaseKotlin\` with \`overrides nothing\`, \`does not implement abstract member\`, or \`Unresolved reference\`, the SFA ref (\`${SFA_REF}\`) likely does not match the libbox API built from \`${LX_TAG}\`."
+            echo "Rerun with workflow_dispatch and set \`sfa_branch\` to the SagerNet/sing-box-for-android \`dev\` commit matching the lx release base version (see README → «SFA ref и ошибки совместимости»)."
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Stage APK artifacts
         run: |
@@ -708,6 +735,13 @@ jobs:
       )
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout builder scripts
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch "${{ github.ref_name }}" --depth 1 \
+            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
+
       - name: Download all built artifacts
         uses: actions/download-artifact@v4
         with:
@@ -723,16 +757,17 @@ jobs:
           cat SHA256SUMS.txt
 
       - name: Publish Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.resolve.outputs.release_tag }}
-          name: sing-box-lx clients ${{ needs.resolve.outputs.release_tag }}
-          prerelease: ${{ needs.resolve.outputs.is_prerelease == 'true' }}
-          body: |
-            Official SagerNet GUI clients built from source on top of [`Leadaxe/sing-box-lx`](https://github.com/Leadaxe/sing-box-lx/releases/tag/${{ needs.resolve.outputs.lx_tag }}) (`${{ needs.resolve.outputs.lx_tag }}`).
-
-            ### Included
-            - **Android (SFA):** `SFA-*-universal.apk`, `arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86` (`applicationId: io.nekohasekai.sfa.lx`, app name `sing-box-lx`, `libbox.aar` compiled from source without `with_lx_command` so group lists stay full and config-ordered natively).
-            - **Linux (SFL):** `.deb`, `.rpm`, `.pkg.tar.zst` (`x64`, `arm64`) — `sing-box-daemon` built from `sing-box-lx` including `reality.client_version`, `xhttp`, `awg`, `trusttunnel`.
-            - **Windows (SFW):** `.exe` installers (`x64`, `arm64`) — same `sing-box-lx` daemon, plus `tun.auto_redirect: true` is silently ignored on non-Linux so a single config works across Android, Linux, and Windows.
-          files: release-assets/*
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.release_tag }}
+          LX_TAG: ${{ needs.resolve.outputs.lx_tag }}
+          IS_PRERELEASE: ${{ needs.resolve.outputs.is_prerelease }}
+        run: |
+          set -euo pipefail
+          sed "s/@LX_TAG@/${LX_TAG}/g" builder/scripts/release-notes.md > release-notes.md
+          bash builder/scripts/publish_release.sh \
+            "$RELEASE_TAG" \
+            "sing-box-lx clients $RELEASE_TAG" \
+            "$IS_PRERELEASE" \
+            release-assets \
+            release-notes.md
