@@ -73,14 +73,11 @@ jobs:
         run: |
           set -euo pipefail
           # This repository uses SHA-256 object format; actions/checkout still
-          # fails on it (actions/checkout#1843), so fetch the commit itself.
+          # fails on it (actions/checkout#1843), so fetch the trigger ref
+          # directly (refs/heads/master, refs/pull/N/merge, refs/tags/...).
           git init -q .
           git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            git fetch --depth 1 origin "refs/pull/${{ github.event.pull_request.number }}/merge"
-          else
-            git fetch --depth 1 origin "$GITHUB_SHA"
-          fi
+          git fetch --depth 1 origin "$GITHUB_REF"
           git checkout -q FETCH_HEAD
 
       - name: Set up Python
