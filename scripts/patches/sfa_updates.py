@@ -128,7 +128,7 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         "            }\n"
         "            ?: apkAssets.firstOrNull()\n"
     )
-    new_asset = (
+    abi_any_asset = (
         "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
         "        val apkAssets = release.assets.filter { asset ->\n"
         "            asset.name.endsWith(\".apk\") &&\n"
@@ -143,11 +143,31 @@ def patch_update_checker(text: str, update_repo: str) -> str:
         "        } ?: apkAssets.firstOrNull { it.name.endsWith(\"-universal.apk\") }\n"
         "            ?: apkAssets.firstOrNull()\n"
     )
+    new_asset = (
+        "        val isLegacy = Build.VERSION.SDK_INT < Build.VERSION_CODES.M\n"
+        "        val apkAssets = release.assets.filter { asset ->\n"
+        "            asset.name.endsWith(\".apk\") &&\n"
+        "                !asset.name.contains(\"play\") &&\n"
+        "                asset.name.contains(\"legacy-android-5\") == isLegacy\n"
+        "        }\n"
+        "        val supportedAbis = Build.SUPPORTED_ABIS\n"
+        "        // Prefer the ABI-specific APK in device ABI priority order (64-bit first,\n"
+        "        // since GitHub asset order is not guaranteed) so a 64-bit device never\n"
+        "        // installs 32-bit armeabi-v7a; Android warns about 32-bit apps. Universal\n"
+        "        // is the fallback.\n"
+        "        val apkAsset = supportedAbis.asSequence()\n"
+        "            .mapNotNull { abi -> apkAssets.firstOrNull { it.name.endsWith(\"-$abi.apk\") } }\n"
+        "            .firstOrNull()\n"
+        "            ?: apkAssets.firstOrNull { it.name.endsWith(\"-universal.apk\") }\n"
+        "            ?: apkAssets.firstOrNull()\n"
+    )
     if new_asset not in text:
         if old_asset in text:
             text = text.replace(old_asset, new_asset, 1)
         elif universal_first_asset in text:
             text = text.replace(universal_first_asset, new_asset, 1)
+        elif abi_any_asset in text:
+            text = text.replace(abi_any_asset, new_asset, 1)
         else:
             raise RuntimeError("Could not find APK asset selection in GitHubUpdateChecker.kt")
 
@@ -243,6 +263,40 @@ def patch_update_state(text: str) -> str:
             raise RuntimeError("Could not find clearCache in UpdateState.kt")
         text = text.replace(old_clear_cache, new_clear_cache, 1)
     return text
+
+
+def patch_update_dialog(text: str) -> str:
+    """Fix unreadable inline code spans in the update dialog on dark theme.
+
+    compose-markdown defaults syntaxHighlightColor to Color.LightGray while the
+    dialog passes a light onSurfaceVariant text color, so inline `code` spans in
+    release notes render as light text on a light background. Use theme colors
+    for code background/text and link color.
+    """
+    old = (
+        "                    MarkdownText(\n"
+        "                        markdown = processedNotes,\n"
+        "                        style = MaterialTheme.typography.bodySmall.copy(\n"
+        "                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                        ),\n"
+        "                    )\n"
+    )
+    new = (
+        "                    MarkdownText(\n"
+        "                        markdown = processedNotes,\n"
+        "                        style = MaterialTheme.typography.bodySmall.copy(\n"
+        "                            color = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                        ),\n"
+        "                        linkColor = MaterialTheme.colorScheme.primary,\n"
+        "                        syntaxHighlightColor = MaterialTheme.colorScheme.surfaceVariant,\n"
+        "                        syntaxHighlightTextColor = MaterialTheme.colorScheme.onSurfaceVariant,\n"
+        "                    )\n"
+    )
+    if new in text:
+        return text
+    if old not in text:
+        raise RuntimeError("Could not find MarkdownText block in UpdateDialog.kt")
+    return text.replace(old, new, 1)
 
 
 def patch_settings_screen(text: str, update_repo: str) -> str:

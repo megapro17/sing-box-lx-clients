@@ -3,6 +3,9 @@ name: Build sing-box-lx Clients (SFA / SFL / SFW)
 on:
   schedule:
     - cron: "0 */2 * * *"
+  push:
+    branches: [master]
+  pull_request:
   workflow_dispatch:
     inputs:
       lx_tag:
@@ -52,12 +55,50 @@ on:
         type: boolean
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: clients-${{ (github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number)) || (github.event_name == 'push' && github.ref_name) || inputs.lx_tag || 'auto' }}
+  cancel-in-progress: false
 
 jobs:
+  test:
+    name: Test scripts and workflow
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout builder scripts
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Install YAML parser
+        run: python3 -m pip install --quiet pyyaml
+
+      - name: Run unit tests and syntax checks
+        run: |
+          set -euo pipefail
+          python3 -m compileall -q scripts
+          python3 -m unittest discover -s scripts/tests -v
+          bash -n scripts/publish_release.sh
+          python3 - <<'PY'
+          import pathlib
+          import yaml
+          yaml.safe_load(pathlib.Path(".github/workflows/build-clients.yml").read_text(encoding="utf-8"))
+          print("workflow YAML OK")
+          PY
+
   resolve:
     name: Resolve upstream versions
+    needs: test
+    if: github.event_name != 'push' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       should_build: ${{ steps.meta.outputs.should_build }}
       lx_tag: ${{ steps.meta.outputs.lx_tag }}
@@ -84,13 +125,67 @@ jobs:
           set -euo pipefail
           AUTH_HEADER="Authorization: Bearer $GH_TOKEN"
 
+          release_is_complete() {
+            local tag="$1" upstream_ref="$2" assets
+            assets=$(curl -fsSL --retry 3 --retry-delay 2 -H "$AUTH_HEADER" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${tag}" \
+              | jq -r '.assets[].name' 2>/dev/null || true)
+            [ -n "$assets" ] || return 1
+            echo "$assets" | grep -q '^SFA-version-metadata\.json$' || return 1
+            echo "$assets" | grep -q '\.apk$' || return 1
+            echo "$assets" | grep -q '^SHA256SUMS\.txt$' || return 1
+            if curl -fsSL --retry 3 --retry-delay 2 -H "$AUTH_HEADER" \
+              "https://api.github.com/repos/Leadaxe/sing-box-lx/contents/clients/desktop?ref=${upstream_ref}" >/dev/null 2>&1; then
+              echo "$assets" | grep -q '\.deb$' || return 1
+              echo "$assets" | grep -q '\.exe$' || return 1
+            fi
+            return 0
+          }
+
+          client_tag_for() {
+            # Print every release tag belonging to this upstream tag: base or -rN.
+            local base="$1" tag suffix
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              if [ "$tag" = "$base" ]; then
+                printf '%s\n' "$tag"
+                continue
+              fi
+              case "$tag" in
+                "$base"-r*)
+                  suffix="${tag#"$base"-r}"
+                  case "$suffix" in
+                    ""|*[!0-9]*) ;;
+                    *) printf '%s\n' "$tag" ;;
+                  esac
+                  ;;
+              esac
+            done <<< "$EXISTING_TAGS"
+            return 0
+          }
+
+          has_release_for() {
+            [ -n "$(client_tag_for "$1")" ]
+          }
+
+          release_complete_for() {
+            local base="$1" tag
+            while IFS= read -r tag; do
+              [ -z "$tag" ] && continue
+              if release_is_complete "$tag" "$base"; then
+                return 0
+              fi
+            done < <(client_tag_for "$base")
+            return 1
+          }
+
           if [ -n "$INPUT_LX_TAG" ]; then
             REL_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
               "https://api.github.com/repos/Leadaxe/sing-box-lx/releases/tags/${INPUT_LX_TAG}")
           elif [ "$INPUT_INCLUDE_PRE" = "true" ]; then
             REL_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
-              "https://api.github.com/repos/Leadaxe/sing-box-lx/releases?per_page=10" \
-              | jq '.[0]')
+              "https://api.github.com/repos/Leadaxe/sing-box-lx/releases?per_page=30" \
+              | jq '[.[] | select(.draft | not)] | sort_by(.published_at // .created_at // "") | last // empty')
           else
             REL_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
               "https://api.github.com/repos/Leadaxe/sing-box-lx/releases/latest")
@@ -109,25 +204,37 @@ jobs:
             "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases?per_page=100" \
             | jq -r '.[].tag_name')
 
-          if [ "$EVENT_NAME" = "schedule" ] && echo "$EXISTING_TAGS" | grep -Fxq "$LX_TAG"; then
-            # The newest upstream release is often a 1.15 prerelease; if it is
-            # already built, fall back to the latest stable 1.14 release so that
-            # line does not starve while prereleases keep flowing.
-            STABLE_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
-              "https://api.github.com/repos/Leadaxe/sing-box-lx/releases/latest")
-            STABLE_TAG=$(echo "$STABLE_JSON" | jq -r '.tag_name')
-            if [ -n "$STABLE_TAG" ] && [ "$STABLE_TAG" != "null" ] \
-                && ! echo "$EXISTING_TAGS" | grep -Fxq "$STABLE_TAG"; then
-              echo "Latest upstream release \`$LX_TAG\` is built; building latest stable \`$STABLE_TAG\`."
-              REL_JSON="$STABLE_JSON"
-              LX_TAG="$STABLE_TAG"
-              IS_PRE=$(echo "$REL_JSON" | jq -r '.prerelease')
-              LX_VERSION="${LX_TAG#v}"
-            else
-              echo "should_build=false" >> "$GITHUB_OUTPUT"
+          if [ "$EVENT_NAME" = "schedule" ] && has_release_for "$LX_TAG"; then
+            if ! release_complete_for "$LX_TAG"; then
+              # A previous publish failed mid-upload (e.g. missing Android APKs);
+              # rebuild it as the next -rN revision so clients get a complete release.
+              echo "Release \`$LX_TAG\` is incomplete; rebuilding as a new revision."
               echo "### Scheduled Check" >> "$GITHUB_STEP_SUMMARY"
-              echo "Latest upstream release \`$LX_TAG\` is already built. Skipping." >> "$GITHUB_STEP_SUMMARY"
-              exit 0
+              echo "Release \`$LX_TAG\` is incomplete; rebuilding as \`${LX_TAG}-rN\`." >> "$GITHUB_STEP_SUMMARY"
+            else
+              # The newest upstream release is often a 1.15 prerelease; if it is
+              # already built, fall back to the latest stable 1.14 release so that
+              # line does not starve while prereleases keep flowing.
+              STABLE_JSON=$(curl -fsSL -H "$AUTH_HEADER" \
+                "https://api.github.com/repos/Leadaxe/sing-box-lx/releases/latest")
+              STABLE_TAG=$(echo "$STABLE_JSON" | jq -r '.tag_name')
+              if [ -n "$STABLE_TAG" ] && [ "$STABLE_TAG" != "null" ] \
+                  && { ! has_release_for "$STABLE_TAG" || ! release_complete_for "$STABLE_TAG"; }; then
+                if has_release_for "$STABLE_TAG"; then
+                  echo "Latest upstream release \`$LX_TAG\` is built; rebuilding incomplete stable \`$STABLE_TAG\`."
+                else
+                  echo "Latest upstream release \`$LX_TAG\` is built; building latest stable \`$STABLE_TAG\`."
+                fi
+                REL_JSON="$STABLE_JSON"
+                LX_TAG="$STABLE_TAG"
+                IS_PRE=$(echo "$REL_JSON" | jq -r '.prerelease')
+                LX_VERSION="${LX_TAG#v}"
+              else
+                echo "should_build=false" >> "$GITHUB_OUTPUT"
+                echo "### Scheduled Check" >> "$GITHUB_STEP_SUMMARY"
+                echo "Latest upstream release \`$LX_TAG\` is already built. Skipping." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
             fi
           fi
 
@@ -212,16 +319,13 @@ jobs:
     needs: resolve
     if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_android) }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     steps:
       - name: Checkout builder scripts
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git clone --branch "${{ github.ref_name }}" --depth 1 \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
-
-      - name: Run builder unit tests
-        run: python3 -m unittest discover -s builder/scripts/tests -v
+        uses: actions/checkout@v4
+        with:
+          path: builder
+          persist-credentials: false
 
       - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
@@ -416,6 +520,7 @@ jobs:
     needs: resolve
     if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_linux) && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -424,11 +529,10 @@ jobs:
           - { desktop_arch: arm64, rust_target: aarch64-unknown-linux-gnu, go_arm: "" }
     steps:
       - name: Checkout builder scripts
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git clone --branch "${{ github.ref_name }}" --depth 1 \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
+        uses: actions/checkout@v4
+        with:
+          path: builder
+          persist-credentials: false
 
       - name: Clone Leadaxe/sing-box-lx and submodules
         run: |
@@ -563,6 +667,7 @@ jobs:
     needs: resolve
     if: ${{ needs.resolve.outputs.should_build == 'true' && (github.event_name == 'schedule' || inputs.build_windows) && needs.resolve.outputs.has_desktop == 'true' }}
     runs-on: windows-latest
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -571,12 +676,10 @@ jobs:
           - { desktop_arch: arm64, rust_target: aarch64-pc-windows-msvc }
     steps:
       - name: Checkout builder scripts
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git clone --branch "${{ github.ref_name }}" --depth 1 \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
+        uses: actions/checkout@v4
+        with:
+          path: builder
+          persist-credentials: false
 
       - name: Clone Leadaxe/sing-box-lx and submodules
         shell: pwsh
@@ -723,6 +826,8 @@ jobs:
       - build_android
       - build_linux
       - build_windows
+    permissions:
+      contents: write
     # Do not publish a partial release if any enabled build target failed or was cancelled.
     if: >-
       always()
@@ -738,13 +843,13 @@ jobs:
         || needs.build_windows.result == 'success'
       )
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout builder scripts
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          git clone --branch "${{ github.ref_name }}" --depth 1 \
-            "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" builder
+        uses: actions/checkout@v4
+        with:
+          path: builder
+          persist-credentials: false
 
       - name: Download all built artifacts
         uses: actions/download-artifact@v4

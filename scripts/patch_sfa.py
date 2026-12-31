@@ -24,6 +24,7 @@ from patches.sfa_snowfall import patch_snowfall_activity, patch_snowfall_overlay
 from patches.sfa_updates import (
     patch_settings_screen,
     patch_update_checker,
+    patch_update_dialog,
     patch_update_state,
 )
 
@@ -96,6 +97,10 @@ def main() -> int:
         patch_file(
             root / "app/src/main/java/io/nekohasekai/sfa/update/UpdateState.kt",
             patch_update_state,
+        )
+        patch_file(
+            root / "app/src/main/java/io/nekohasekai/sfa/compose/component/UpdateDialog.kt",
+            patch_update_dialog,
         )
     patch_file(
         root / "app/src/main/java/io/nekohasekai/sfa/utils/CommandClient.kt",

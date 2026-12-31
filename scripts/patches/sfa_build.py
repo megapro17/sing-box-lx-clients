@@ -61,11 +61,12 @@ def encode_lx_version_code(version: str) -> int:
     dialog deduplication. Pack major/minor/patch, lx build number, prerelease
     stage/number and -rN into 31 bits (Android's versionCode limit is 2.1B).
 
-    Bit layout (high to low): major(3) minor(5) patch(4) lx(8) stage(2)
-    stage_number(6) revision(3). Revision has 3 bits so auto-bumped -r2..-r7
-    releases stay strictly increasing; earlier builds used 2 revision bits, and
-    the new layout keeps all previously published tags non-decreasing (final
-    releases get identical codes, prerelease codes grow within the same version).
+    Bit layout (high to low): major(2) minor(5) patch(4) lx(8) stage(2)
+    stage_number(6) revision(4). Revision has 4 bits so auto-bumped -r2..-r15
+    releases stay strictly increasing. Earlier layouts used 3 major bits and
+    2/3 revision bits; with major=1 the new range starts at 2^29, above the
+    entire old major=1 range (below 2^29), so every new build is an upgrade
+    over all previously published tags and future builds stay monotonic.
     """
     trimmed = version.strip()
     if trimmed.startswith("v"):
@@ -105,17 +106,17 @@ def encode_lx_version_code(version: str) -> int:
     if index < len(tokens) and re.fullmatch(r"r\d+", tokens[index].lower()):
         revision = int(tokens[index][1:])
 
-    major = max(0, min(major, 7))
+    major = max(0, min(major, 3))
     minor = max(0, min(minor, 31))
     patch = max(0, min(patch, 15))
     lx_number = max(0, min(lx_number, 255))
     stage_number = max(0, min(stage_number, 63))
-    revision = max(0, min(revision, 7))
+    revision = max(0, min(revision, 15))
     return (
         ((((((major << 5) | minor) << 4) | patch) << 8 | lx_number) << 2 | stage)
         << 6
         | stage_number
-    ) << 3 | revision
+    ) << 4 | revision
 
 
 def patch_version_properties(text: str, lx_version: str | None, rev: int) -> tuple[str, int]:

@@ -4,6 +4,73 @@ import pathlib
 
 from .common import patch_text
 
+ROUTING_MARK_OLD_RC18 = (
+    '\tif options.RoutingMark > 0 {\n'
+    '\t\tif !C.IsLinux {\n'
+    '\t\t\treturn nil, E.New("`routing_mark` is only supported on Linux")\n'
+    '\t\t}\n'
+    '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t}\n'
+)
+ROUTING_MARK_OLD_114 = (
+    '\tif options.RoutingMark > 0 {\n'
+    '\t\tif !C.IsLinux {\n'
+    '\t\t\treturn nil, E.New("`routing_mark` is only supported on Linux")\n'
+    '\t\t}\n'
+    '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t\tlistener.Control = control.Append(listener.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t}\n'
+)
+ROUTING_MARK_NEW_RC18 = (
+    '\tif options.RoutingMark > 0 && C.IsLinux {\n'
+    '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t}\n'
+)
+ROUTING_MARK_NEW_114 = (
+    '\tif options.RoutingMark > 0 && C.IsLinux {\n'
+    '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t\tlistener.Control = control.Append(listener.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
+    '\t}\n'
+)
+
+
+def patch_routing_mark_text(text: str) -> tuple[str, str]:
+    """Return (new_text, action) for common/dialer/default.go routing_mark patch.
+
+    1.15 renamed the listener dialer variable to listenConfig; 1.14 still uses
+    listener. Handle both layouts so Windows 1.14 also tolerates routing_mark.
+    """
+    if ROUTING_MARK_NEW_RC18 in text or ROUTING_MARK_NEW_114 in text:
+        return text, "unchanged"
+    for old, new in (
+        (ROUTING_MARK_OLD_RC18, ROUTING_MARK_NEW_RC18),
+        (ROUTING_MARK_OLD_114, ROUTING_MARK_NEW_114),
+    ):
+        if old in text:
+            return text.replace(old, new, 1), "patched"
+    return text, "skipped"
+
+
+def patch_routing_mark(dialer_default: pathlib.Path) -> None:
+    if not dialer_default.is_file():
+        print(f"[skipped] {dialer_default} (routing_mark on non-Linux: file not present in this version)")
+        return
+    text = dialer_default.read_text(encoding="utf-8")
+    updated, action = patch_routing_mark_text(text)
+    if action == "unchanged":
+        print(f"[unchanged] {dialer_default} (routing_mark on non-Linux)")
+    elif action == "patched":
+        dialer_default.write_text(updated, encoding="utf-8")
+        print(f"[patched] {dialer_default} (routing_mark on non-Linux)")
+    else:
+        if "RoutingMark" in text:
+            raise RuntimeError(
+                f"Could not find routing_mark block in {dialer_default} (upstream layout changed)"
+            )
+        print(f"[skipped] {dialer_default} (routing_mark on non-Linux: option absent in this version)")
+
 
 def patch_boxdd_tun_and_route(box_dir: pathlib.Path) -> None:
     # Ignore tun.auto_redirect on non-Linux platforms (so one config works on Linux/Android/Windows)
@@ -85,22 +152,7 @@ def patch_boxdd_tun_and_route(box_dir: pathlib.Path) -> None:
 
     # Ignore Linux-only outbound dial options on other platforms.
     dialer_default = box_dir / "common/dialer/default.go"
-    patch_text(
-        dialer_default,
-        "routing_mark on non-Linux",
-        '\tif options.RoutingMark > 0 {\n'
-        '\t\tif !C.IsLinux {\n'
-        '\t\t\treturn nil, E.New("`routing_mark` is only supported on Linux")\n'
-        '\t\t}\n'
-        '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
-        '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
-        '\t}\n',
-        '\tif options.RoutingMark > 0 && C.IsLinux {\n'
-        '\t\tdialer.Control = control.Append(dialer.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
-        '\t\tlistenConfig.Control = control.Append(listenConfig.Control, setMarkWrapper(networkManager, uint32(options.RoutingMark), false))\n'
-        '\t}\n',
-        required=False,
-    )
+    patch_routing_mark(dialer_default)
     patch_text(
         dialer_default,
         "bind_address_no_port on non-Linux",
